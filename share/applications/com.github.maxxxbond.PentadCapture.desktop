@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pentad Capture
+Comment=Capture and edit screenshots locally
+Exec=pentad-capture %f
+Terminal=false
+Icon=camera-photo
+Categories=Graphics;Utility;
+MimeType=image/png;
+StartupNotify=true

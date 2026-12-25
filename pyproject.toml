@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "pentad-capture"
+version = "0.1.0a1"
+description = "Standalone local Linux screenshot editor and capture frontend"
+requires-python = ">=3.10"
+readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "NOTICE", "TRADEMARK.md", "LICENSES/*.txt"]
+dependencies = ["PySide6-Essentials>=6.5,<7", "pycairo>=1.20"]
+[project.optional-dependencies]
+portal = ["PyGObject>=3.42"]
+[project.scripts]
+pentad-capture = "pentad_capture.gui:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.setuptools.data-files]
+"share/applications" = ["share/applications/com.github.maxxxbond.PentadCapture.desktop"]
