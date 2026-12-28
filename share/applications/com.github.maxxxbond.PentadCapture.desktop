@@ -4,7 +4,28 @@ Name=Pentad Capture
 Comment=Capture and edit screenshots locally
 Exec=pentad-capture %f
 Terminal=false
-Icon=camera-photo
-Categories=Graphics;Utility;
+Icon=com.github.maxxxbond.PentadCapture
+Categories=Graphics;2DGraphics;RasterGraphics;
 MimeType=image/png;
 StartupNotify=true
+Actions=Capture;Region;Screen;Window;AllDisplays;
+
+[Desktop Action Capture]
+Name=Capture (desktop chooser)
+Exec=pentad-capture --capture portal
+
+[Desktop Action Region]
+Name=Capture region (native)
+Exec=pentad-capture --capture region
+
+[Desktop Action Screen]
+Name=Capture screen (native)
+Exec=pentad-capture --capture screen
+
+[Desktop Action Window]
+Name=Capture window (native)
+Exec=pentad-capture --capture window
+
+[Desktop Action AllDisplays]
+Name=Capture all displays (native)
+Exec=pentad-capture --capture all

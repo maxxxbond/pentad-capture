@@ -1,0 +1,129 @@
+name: Capture CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wheel-and-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: fallback
+            rust: '0'
+          - variant: native
+            rust: '1'
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PENTAD_CAPTURE_BUILD_RUST: ${{ matrix.rust }}
+      PENTAD_CAPTURE_REQUIRE_NATIVE_TEST: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native runtime prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv python3-cairo python3-gi libegl1 libgl1 libxkbcommon0 \
+            libxcb-cursor0 dbus-x11 tesseract-ocr tesseract-ocr-eng desktop-file-utils appstream zbar-tools qrencode
+      - name: Fetch locked crates once and test Rust in frozen mode
+        if: matrix.variant == 'native'
+        run: |
+          rustc --version
+          cargo fetch --locked --manifest-path native/png-export/Cargo.toml
+          cargo test --frozen --manifest-path native/png-export/Cargo.toml
+      - name: Build and install wheel into a fresh environment
+        run: |
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/capture-test"
+          "$RUNNER_TEMP/capture-test/bin/python" -m pip install 'setuptools>=77' build 'PySide6-Essentials==6.12.1'
+          "$RUNNER_TEMP/capture-test/bin/python" -m build --wheel --no-isolation
+          "$RUNNER_TEMP/capture-test/bin/python" -m pip install --no-deps dist/*.whl
+          echo "$RUNNER_TEMP/capture-test/bin" >> "$GITHUB_PATH"
+      - name: Installed desktop entry, assets and CLI
+        run: |
+          desktop-file-validate share/applications/com.github.maxxxbond.PentadCapture.desktop
+          desktop-file-validate packaging/flatpak/com.github.maxxxbond.PentadCapture.desktop
+          appstreamcli validate --no-net share/metainfo/com.github.maxxxbond.PentadCapture.metainfo.xml
+          pentad-capture --help
+          python -c 'import os; from pentad_capture.engine import native_png; assert bool(native_png._library()) == (os.environ["PENTAD_CAPTURE_BUILD_RUST"] == "1")'
+          python scripts/smoke_install.py
+      - name: Install pinned public Tools for actual local OCR
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/maxxxbond/pentad-tools.git "$RUNNER_TEMP/pentad-tools"
+          git -C "$RUNNER_TEMP/pentad-tools" checkout --detach 6962d3277afc769941f0b34cca6306704ed7b209
+          python -m pip install --no-deps --no-build-isolation "$RUNNER_TEMP/pentad-tools"
+      - name: Installed artifact unit, GUI and OCR tests
+        run: |
+          cd "$RUNNER_TEMP"
+          PENTAD_CAPTURE_OCR_TEST=1 python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
+      - name: D-Bus fixture tests on isolated session bus
+        run: |
+          cd "$RUNNER_TEMP"
+          PENTAD_CAPTURE_FAKE_BUS=1 dbus-run-session -- python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_capture.py -v
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum *.whl > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capture-wheel-${{ matrix.variant }}-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+
+  arch-package:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PENTAD_CAPTURE_REQUIRE_NATIVE_TEST: '1'
+    steps:
+      - name: Install official Arch runtime and build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git python pyside6 python-cairo python-gobject qt6-wayland \
+            xdg-desktop-portal python-build python-installer python-setuptools dbus desktop-file-utils zbar qrencode grim slurp rust
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact-commit checksum-pinned source and locked Cargo vendor bundle
+        run: |
+          python scripts/prepare_arch.py --output arch-build
+          useradd --create-home builder
+          chown -R builder:builder arch-build
+          runuser -u builder -- bash -c 'cd arch-build && makepkg --noconfirm --cleanbuild'
+      - name: Clean package install and entry points
+        run: |
+          pacman -U --noconfirm arch-build/pentad-capture-*.pkg.tar.zst
+          pacman -Q pentad-capture
+          pacman -Qk pentad-capture
+          desktop-file-validate /usr/share/applications/com.github.maxxxbond.PentadCapture.desktop
+          test -f /usr/share/icons/hicolor/scalable/apps/com.github.maxxxbond.PentadCapture.svg
+          test -f /usr/share/metainfo/com.github.maxxxbond.PentadCapture.metainfo.xml
+          runuser -u builder -- pentad-capture --help
+          runuser -u builder -- python scripts/smoke_install.py
+          runuser -u builder -- env PENTAD_CAPTURE_REQUIRE_NATIVE_TEST=1 python -m unittest discover -s tests -p test_native_png.py -v
+          runuser -u builder -- env PENTAD_CAPTURE_FAKE_BUS=1 dbus-run-session -- python -m unittest discover -s tests -p test_capture.py -v
+      - name: Prove clean removal
+        run: |
+          pacman -R --noconfirm pentad-capture
+          test ! -e /usr/bin/pentad-capture
+          test ! -e /usr/share/applications/com.github.maxxxbond.PentadCapture.desktop
+      - name: Package checksums
+        run: |
+          cd arch-build
+          sha256sum pentad-capture-*.pkg.tar.zst pentad-capture-*.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capture-arch-${{ github.sha }}
+          path: |
+            arch-build/pentad-capture-*.pkg.tar.zst
+            arch-build/pentad-capture-*.tar.gz
+            arch-build/PKGBUILD
+            arch-build/SHA256SUMS
+            arch-build/SOURCE_COMMIT
+          if-no-files-found: error

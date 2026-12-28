@@ -1,0 +1,61 @@
+{
+  "id": "com.github.maxxxbond.PentadCapture",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "25.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "pentad-capture",
+  "finish-args": [
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--share=ipc",
+    "--device=dri",
+    "--env=QT_QPA_PLATFORMTHEME=xdgdesktopportal"
+  ],
+  "modules": [
+    {
+      "name": "python-build-dependencies",
+      "buildsystem": "simple",
+      "build-commands": ["python3 -m pip install --prefix=/app --no-index --no-deps ./*.whl"],
+      "sources": [
+        {"type":"file","url":"https://files.pythonhosted.org/packages/28/58/66db620a8a7ccb32633de9f403fe49f1b63c68ca94e5c340ec5cceeb9821/meson_python-0.18.0-py3-none-any.whl","sha256":"3b0fe051551cc238f5febb873247c0949cd60ded556efa130aa57021804868e2"},
+        {"type":"file","url":"https://files.pythonhosted.org/packages/7e/b1/8e63033b259e0a4e40dd1ec4a9fee17718016845048b43a36ec67d62e6fe/pyproject_metadata-0.9.1-py3-none-any.whl","sha256":"ee5efde548c3ed9b75a354fc319d5afd25e9585fa918a34f62f904cc731973ad"},
+        {"type":"file","url":"https://files.pythonhosted.org/packages/20/12/38679034af332785aac8774540895e234f4d07f7545804097de4b666afd8/packaging-25.0-py3-none-any.whl","sha256":"29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484"},
+        {"type":"file","url":"https://files.pythonhosted.org/packages/94/b8/f1f62a5e3c0ad2ff1d189590bfa4c46b4f3b6e49cef6f26c6ee4e575394d/setuptools-80.10.2-py3-none-any.whl","sha256":"95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173"},
+        {"type":"file","url":"https://files.pythonhosted.org/packages/0b/2c/87f3254fd8ffd29e4c02732eee68a83a1d3c346ae39bc6822dcbcb697f2b/wheel-0.45.1-py3-none-any.whl","sha256":"708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248"}
+      ],
+      "cleanup": ["*"]
+    },
+    {
+      "name":"python-pycairo",
+      "buildsystem":"simple",
+      "build-commands":["python3 -m pip install --prefix=/app --no-index --no-deps --no-build-isolation --config-settings=setup-args=--wrap-mode=nodownload ."],
+      "sources":[{"type":"archive","url":"https://files.pythonhosted.org/packages/bb/5e/19ab2572981a996ce96b853a189d2dcced40506b67d9555a7568457abcf2/pycairo-1.29.2.tar.gz","sha256":"3e69fff74fe64f5ba2dfa31f67c6bdf26413342574047437d2ac520d35e9a489"}]
+    },
+    {
+      "name":"python-pygobject",
+      "buildsystem":"simple",
+      "build-commands":["python3 -m pip install --prefix=/app --no-index --no-deps --no-build-isolation --config-settings=setup-args=--wrap-mode=nodownload --config-settings=setup-args=-Dtests=false ."],
+      "sources":[{"type":"archive","url":"https://files.pythonhosted.org/packages/d3/a5/68f883df1d8442e3b267cb92105a4b2f0de819bd64ac9981c2d680d3f49f/pygobject-3.54.5.tar.gz","sha256":"b6656f6348f5245606cf15ea48c384c7f05156c75ead206c1b246c80a22fb585"}]
+    },
+    {
+      "name":"python-pyside6",
+      "buildsystem":"simple",
+      "build-commands":["python3 -m pip install --prefix=/app --no-index --no-deps ./*.whl"],
+      "sources":[
+        {"type":"file","only-arches":["x86_64"],"url":"https://files.pythonhosted.org/packages/84/58/7ecca315073e1ef37bacc1d5afcf005cb91a9ca1c98224d17cfd7bb252f4/pyside6_essentials-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl","sha256":"a00502f8690532b30eb5a40fc2b9268cb43448c668030812f29b542c09f5cec2"},
+        {"type":"file","only-arches":["x86_64"],"url":"https://files.pythonhosted.org/packages/09/5d/9312919bf4b9697d55eab81345e7e549e0d45f0414452ef7624782f5721e/shiboken6-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl","sha256":"d03e14ac31e1c14929ac3962120000165a14d87ffef518c6b06457786c1b6f03"},
+        {"type":"file","only-arches":["aarch64"],"url":"https://files.pythonhosted.org/packages/39/0d/1c7559f3bd46a3b2edbf721e55a0bf573a0b6d2e1a111ff6f82594f8ac31/pyside6_essentials-6.12.1-cp310-abi3-manylinux_2_39_aarch64.whl","sha256":"4974e608791e40f5280a5f6f001151705be0a3f5624c789b953a54ca56939b55"},
+        {"type":"file","only-arches":["aarch64"],"url":"https://files.pythonhosted.org/packages/bf/0f/bc297bc07a0bd424ea5e098c348536b8c9b40dba7afc3edca3780840894a/shiboken6-6.12.1-cp310-abi3-manylinux_2_39_aarch64.whl","sha256":"dfaa78c84515c0ca6c960092e0482e92792073020afaa986e6ac5d4e35fb4cab"}
+      ]
+    },
+    {
+      "name":"pentad-capture",
+      "buildsystem":"simple",
+      "build-commands":[
+        "PENTAD_CAPTURE_BUILD_RUST=0 python3 -m pip install --prefix=/app --no-index --no-deps --no-build-isolation .",
+        "install -Dm644 packaging/flatpak/com.github.maxxxbond.PentadCapture.desktop /app/share/applications/com.github.maxxxbond.PentadCapture.desktop"
+      ],
+      "sources":[{"type":"dir","path":"../..","skip":[".git","build","dist","arch-build","flatpak-build",".flatpak-builder",".venv"]}]
+    }
+  ]
+}

@@ -3,3 +3,9 @@ __pycache__/
 build/
 dist/
 *.whl
+/arch-build/
+/flatpak-build/
+/.flatpak-builder/
+
+/native/png-export/target/
+src/pentad_capture/engine/_png_kernel*.so

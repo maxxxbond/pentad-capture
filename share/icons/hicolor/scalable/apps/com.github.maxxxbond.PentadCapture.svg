@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Pentad Capture</title>
+  <rect x="8" y="8" width="112" height="112" rx="25" fill="#182119"/>
+  <path d="M37 29H29V49 M91 29H99V49 M29 79V99H49 M99 79V99H79" fill="none" stroke="#d7e9c5" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="64" cy="64" r="17" fill="#a9c790"/>
+  <path d="M58 64l4 4 9-9" fill="none" stroke="#182119" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -382,7 +382,8 @@ def _draw_annotation(ctx: cairo.Context, a: dict, font_family: str) -> None:
     else:
         ctx.stroke()
 
-def _render(source: cairo.ImageSurface, document: dict, crop: tuple[int, int, int, int], font_family: str) -> bytes:
+def _render_surface(source: cairo.ImageSurface, document: dict, crop: tuple[int, int, int, int], font_family: str) -> cairo.ImageSurface:
+    """Render the canonical edited pixels without the cost of PNG encoding for previews."""
     x, y, width, height = crop
     output = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
     ctx = cairo.Context(output)
@@ -401,10 +402,22 @@ def _render(source: cairo.ImageSurface, document: dict, crop: tuple[int, int, in
         _draw_annotation(ctx, annotation, font_family)
     ctx.restore()
     output.flush()
-    png = io.BytesIO()
-    output.write_to_png(png)
-    output.finish()
-    return png.getvalue()
+    return output
+
+def _render(source: cairo.ImageSurface, document: dict, crop: tuple[int, int, int, int], font_family: str) -> bytes:
+    output = _render_surface(source, document, crop, font_family)
+    try:
+        # Serialize only the finished surface; rendering has one owner.
+        if __package__:
+            from .native_png import try_encode
+            encoded = try_encode(output)
+            if encoded is not None:
+                return encoded
+        png = io.BytesIO()
+        output.write_to_png(png)
+        return png.getvalue()
+    finally:
+        output.finish()
 
 def _pictures_directory() -> Path:
     try:
