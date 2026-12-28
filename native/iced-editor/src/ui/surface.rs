@@ -141,6 +141,117 @@ fn sample_texture(doc: &Document, c: PixelRect, bound: u32) -> iced::widget::ima
     }
     iced::widget::image::Handle::from_rgba(pw, ph, px)
 }
+/// Retain a fit-size sampling of the immutable image between frames. The renderer
+/// otherwise repeatedly downsamples the full 4K pixmap on the CPU. Cache one view,
+/// not a sequence of resize states, and use the exact source on unbounded views.
+#[derive(Default)]
+struct PreviewCache(std::cell::RefCell<Option<Preview>>);
+struct Preview {
+    source: iced::advanced::image::Id,
+    width: u32,
+    height: u32,
+    handle: iced::widget::image::Handle,
+}
+
+/// One bilinear reduction, rather than a full-source filtered raster pass on every
+/// pointer event. Interpolate premultiplied samples (so invisible RGB cannot tint
+/// transparent edges), and convert back to the straight-alpha texture Iced expects.
+fn filtered_preview(doc: &Document, width: u32, height: u32) -> iced::widget::image::Handle {
+    let (sw, sh) = doc.original_size();
+    let src = doc.original_rgba();
+    let weights = |i: u32, dst: u32, source: u32| {
+        let x = ((f64::from(i) + 0.5) * f64::from(source) / f64::from(dst) - 0.5)
+            .clamp(0., f64::from(source - 1));
+        let a = x.floor() as usize;
+        (
+            a,
+            (a + 1).min(source as usize - 1),
+            ((x - a as f64) * 256.).round() as u32,
+        )
+    };
+    let xs: Vec<_> = (0..width).map(|i| weights(i, width, sw)).collect();
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    let stride = sw as usize * 4;
+    for (dy, row) in rgba.chunks_exact_mut(width as usize * 4).enumerate() {
+        let (y0, y1, fy) = weights(dy as u32, height, sh);
+        for (dst, (x0, x1, fx)) in row.chunks_exact_mut(4).zip(xs.iter().copied()) {
+            let p = [
+                &src[y0 * stride + x0 * 4..][..4],
+                &src[y0 * stride + x1 * 4..][..4],
+                &src[y1 * stride + x0 * 4..][..4],
+                &src[y1 * stride + x1 * 4..][..4],
+            ];
+            let w = [
+                (256 - fx) * (256 - fy),
+                fx * (256 - fy),
+                (256 - fx) * fy,
+                fx * fy,
+            ];
+            if p.iter().all(|v| v[3] == 255) {
+                for c in 0..3 {
+                    dst[c] = ((w[0] * u32::from(p[0][c])
+                        + w[1] * u32::from(p[1][c])
+                        + w[2] * u32::from(p[2][c])
+                        + w[3] * u32::from(p[3][c])
+                        + 32768)
+                        >> 16) as u8;
+                }
+                dst[3] = 255;
+            } else {
+                let a: u32 = p.iter().zip(w).map(|(v, f)| u32::from(v[3]) * f).sum();
+                dst[3] = ((a + 32768) >> 16) as u8;
+                if a > 0 && dst[3] > 0 {
+                    for c in 0..3 {
+                        let sum: u32 = p
+                            .iter()
+                            .zip(w)
+                            .map(|(v, f)| u32::from(v[3]) * u32::from(v[c]) * f)
+                            .sum();
+                        dst[c] = ((u64::from(sum) + u64::from(a) / 2) / u64::from(a)) as u8;
+                    }
+                }
+            }
+        }
+    }
+    iced::widget::image::Handle::from_rgba(width, height, rgba)
+}
+
+impl PreviewCache {
+    fn texture(
+        &self,
+        doc: &Document,
+        source: &iced::widget::image::Handle,
+        bounds: Rectangle,
+    ) -> Option<iced::widget::image::Handle> {
+        let width = bounds.width.round().max(1.) as u32;
+        let height = bounds.height.round().max(1.) as u32;
+        let (sw, sh) = doc.original_size();
+        // Magnified/1:1/small images retain exact source sampling. Bound cached
+        // image data independently of window dimensions and source size.
+        if tiny(original(doc))
+            || width >= sw
+            || height >= sh
+            || u64::from(width) * u64::from(height) > 4_194_304
+        {
+            self.0.borrow_mut().take();
+            return None;
+        }
+        let mut slot = self.0.borrow_mut();
+        if !slot
+            .as_ref()
+            .is_some_and(|p| p.source == source.id() && p.width == width && p.height == height)
+        {
+            *slot = Some(Preview {
+                source: source.id(),
+                width,
+                height,
+                handle: filtered_preview(doc, width, height),
+            });
+        }
+        slot.as_ref().map(|p| p.handle.clone())
+    }
+}
+
 /// Stable full-source fit like ScreenshotCanvas.qml. Keep outside context for editing;
 /// the next layer dims it. The selected raster is independently clipped and never samples
 /// it. Using just Image::crop is unsafe on tiny-skia 0.14.1 (per-image clipping ignored).
@@ -148,8 +259,15 @@ pub(super) struct Raster<'a> {
     pub doc: &'a Document,
     pub handle: &'a iced::widget::image::Handle,
     pub patch: Option<&'a CropPatch>,
+    pub scale: f32,
 }
 impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<PreviewCache>()
+    }
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        iced::advanced::widget::tree::State::new(PreviewCache::default())
+    }
     fn size(&self) -> Size<iced::Length> {
         Size::new(iced::Length::Fill, iced::Length::Fill)
     }
@@ -163,7 +281,7 @@ impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
     }
     fn draw(
         &self,
-        _: &iced::advanced::widget::Tree,
+        tree: &iced::advanced::widget::Tree,
         r: &mut Renderer,
         t: &Theme,
         _: &iced::advanced::renderer::Style,
@@ -182,13 +300,30 @@ impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
             return;
         };
         let offset = iced::Vector::new(b.x, b.y);
-        let target = fit.screen + offset;
+        let mut target = fit.screen + offset;
+        let cache = tree.state.downcast_ref::<PreviewCache>();
+        let preview = if self.scale == 1.0 {
+            cache.texture(self.doc, self.handle, target)
+        } else {
+            cache.0.borrow_mut().take();
+            None
+        };
+        if preview.is_some() {
+            // Avoid an expensive filtered or fractional-translation raster pass on the
+            // common 1× CPU surface; align to the closest logical pixel. Gesture and
+            // crop projection remain tied to the exact original-image coordinate map.
+            target.x = target.x.round();
+            target.y = target.y.round();
+            target.width = target.width.round().max(1.);
+            target.height = target.height.round().max(1.);
+        }
         let Some(clip) = target.intersection(viewport) else {
             return;
         };
         r.with_layer(clip, |r| {
-            let image = Image::new(self.handle.clone());
-            let image = if tiny(orig) {
+            let prepared = preview.is_some();
+            let image = Image::new(preview.unwrap_or_else(|| self.handle.clone()));
+            let image = if prepared || tiny(orig) {
                 image.filter_method(FilterMethod::Nearest)
             } else {
                 image
@@ -260,9 +395,21 @@ fn handles(r: Rectangle) -> impl Iterator<Item = ((i8, i8), Point)> {
         )
     })
 }
+fn grip_size((x, y): (i8, i8)) -> (f32, f32) {
+    if x != 0 && y != 0 {
+        (10., 10.)
+    } else if x == 0 {
+        (16., 5.)
+    } else {
+        (5., 16.)
+    }
+}
 fn handle_at(r: Rectangle, p: Point) -> Option<(i8, i8)> {
     handles(r)
-        .filter(|(_, q)| p.distance(*q) <= 7.)
+        .filter(|(h, q)| {
+            let (w, h) = grip_size(*h);
+            (p.x - q.x).abs() <= w / 2. + 2. && (p.y - q.y).abs() <= h / 2. + 2.
+        })
         .min_by(|(_, a), (_, b)| p.distance(*a).total_cmp(&p.distance(*b)))
         .map(|(h, _)| h)
 }
@@ -327,13 +474,7 @@ fn outline(f: &mut Frame, r: Rectangle, grips: bool) {
     );
     if grips {
         for ((x, y), q) in handles(r) {
-            let (w, h) = if x != 0 && y != 0 {
-                (10.0_f32, 10.0_f32)
-            } else if x == 0 {
-                (16., 5.)
-            } else {
-                (5., 16.)
-            };
+            let (w, h) = grip_size((x, y));
             let shape = Path::rounded_rectangle(
                 Point::new(q.x - w / 2., q.y - h / 2.),
                 Size::new(w, h),
@@ -475,12 +616,12 @@ impl canvas::Program<Message> for Marks<'_> {
                 _ => mouse::Interaction::ResizingDiagonallyUp,
             };
         }
-        if self.tool == Tool::Select
-            && f.project(self.doc.crop_bounds())
-                .is_some_and(|r| r.contains(p))
-        {
+        let active = f
+            .project(self.doc.crop_bounds())
+            .is_some_and(|r| r.contains(p));
+        if self.tool == Tool::Select && active {
             mouse::Interaction::Move
-        } else if f.near(p) {
+        } else if (self.tool == Tool::Crop && f.near(p)) || (self.tool == Tool::Redact && active) {
             mouse::Interaction::Crosshair
         } else {
             Default::default()
@@ -491,6 +632,55 @@ impl canvas::Program<Message> for Marks<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_cache_matches_source_identity_and_fit_size_and_interpolates_alpha() {
+        use iced::widget::image::Handle;
+        let doc = Document::from_rgba(128, 128, vec![255; 128 * 128 * 4]).unwrap();
+        let source = Handle::from_rgba(128, 128, doc.original_rgba().as_ref().clone());
+        let cache = PreviewCache::default();
+        let bounds = Rectangle::with_size(Size::new(64., 64.));
+        let first = cache.texture(&doc, &source, bounds).unwrap();
+        assert_eq!(
+            cache.texture(&doc, &source, bounds).unwrap().id(),
+            first.id()
+        );
+        let second = cache
+            .texture(&doc, &source, Rectangle::with_size(Size::new(65., 65.)))
+            .unwrap();
+        assert_ne!(second.id(), first.id());
+        let other = Handle::from_rgba(128, 128, doc.original_rgba().as_ref().clone());
+        assert_ne!(
+            cache.texture(&doc, &other, bounds).unwrap().id(),
+            first.id()
+        );
+        assert!(
+            cache
+                .texture(&doc, &source, Rectangle::with_size(Size::new(256., 256.)))
+                .is_none()
+        );
+        assert!(cache.0.borrow().is_none());
+        let transparent = Document::from_rgba(
+            2,
+            2,
+            vec![
+                255, 0, 0, 255, 0, 255, 255, 0, 255, 0, 0, 255, 0, 255, 255, 0,
+            ],
+        )
+        .unwrap();
+        let Handle::Rgba { pixels, .. } = filtered_preview(&transparent, 1, 1) else {
+            panic!("expected raster");
+        };
+        assert_eq!(pixels.as_ref(), &[255, 0, 0, 128]);
+    }
+    #[test]
+    fn hit_target_matches_grip_shape_including_ends_and_resolves_overlap() {
+        let r = Rectangle::new(Point::new(100., 100.), Size::new(180., 120.));
+        assert_eq!(handle_at(r, Point::new(197.5, 100.)), Some((0, -1)));
+        assert_eq!(handle_at(r, Point::new(100., 167.5)), Some((-1, 0)));
+        assert_eq!(handle_at(r, Point::new(190., 105.)), None);
+        let tiny = Rectangle::new(Point::new(100., 100.), Size::new(8., 8.));
+        assert_eq!(handle_at(tiny, Point::new(108., 108.)), Some((1, 1)));
+    }
     #[test]
     fn fractional_fit_uses_logical_points_and_absolute_source_origin() {
         let crop = PixelRect {

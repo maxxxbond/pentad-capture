@@ -7,7 +7,9 @@
 //! APIs because Simulator::snapshot fixes the scale at 2 and hides the RGBA bytes.
 use super::{Editor, Message, Tool, appearance};
 use crate::document::{Document, PixelRect};
-use iced::{Event, Pixels, Point, Rectangle, Renderer, Size, Theme, event, mouse, window};
+use iced::{
+    Event, Pixels, Point, Rectangle, Renderer, Size, Theme, event, keyboard, mouse, window,
+};
 use iced_test::core::{
     clipboard,
     renderer::{Headless, Style},
@@ -73,6 +75,7 @@ struct Screen<'a> {
     tree: UserInterface<'a, Message, Theme, Renderer>,
     renderer: Renderer,
     cursor: mouse::Cursor,
+    interaction: mouse::Interaction,
     messages: Vec<Message>,
     size: Size,
 }
@@ -95,6 +98,7 @@ impl<'a> Screen<'a> {
             size: e.size,
             messages: Vec::new(),
             cursor: mouse::Cursor::Unavailable,
+            interaction: mouse::Interaction::None,
         }
     }
     fn finish(
@@ -117,6 +121,7 @@ impl<'a> Screen<'a> {
             renderer,
             messages: Vec::new(),
             cursor: mouse::Cursor::Unavailable,
+            interaction: mouse::Interaction::None,
             size: e.size,
         }
     }
@@ -149,13 +154,19 @@ impl<'a> Screen<'a> {
         self.bounds(format!("capture-action-{id}"))
     }
     fn send(&mut self, e: Event) -> event::Status {
-        let (_, status) = self.tree.update(
+        let (state, status) = self.tree.update(
             &[e],
             self.cursor,
             &mut self.renderer,
             &mut clipboard::Null,
             &mut self.messages,
         );
+        if let iced_test::runtime::user_interface::State::Updated {
+            mouse_interaction, ..
+        } = state
+        {
+            self.interaction = mouse_interaction;
+        }
         status[0]
     }
     fn point(&mut self, p: Point) -> event::Status {
@@ -379,6 +390,10 @@ fn disabled_dock_control_does_not_start_a_canvas_gesture() {
         "test requires an over-image dock"
     );
     view.point(b.center());
+    assert!(matches!(
+        view.interaction,
+        mouse::Interaction::Idle | mouse::Interaction::None
+    ));
     view.press();
     view.point(fitted.center());
     view.release();
@@ -387,6 +402,252 @@ fn disabled_dock_control_does_not_start_a_canvas_gesture() {
         "disabled tool clicked through to image: {:?}",
         view.messages
     );
+}
+
+/// A control must respond across its visible footprint, not just its central
+/// hit radius. In Redact mode the resize grips are still drawn and draggable.
+/// Outside the selection, redaction and move cursors must not promise a gesture.
+#[test]
+fn edge_handle_endpoints_resize_and_cursors_match_actions() {
+    let mut e = editor_with_sample(1080., 740.);
+    drag(&mut e, (180.25, 100.25), (940.75, 590.75), None);
+    click(&mut e, "redact");
+    let before = e.doc.as_ref().unwrap().crop_bounds();
+    // At 1080px the scene has a 0.9 logical-points/source-pixel scale.
+    // 7.5 logical px from each grip's center is visibly within its 16px length.
+    let mut view = Screen::new(&e);
+    let source = original_rect(e.doc.as_ref().unwrap());
+    let fitted = picture(view.viewport(), source);
+    let r = selection_box(fitted, source, before);
+    let outside = project(fitted, source, 80., 90.);
+    view.point(outside);
+    assert!(
+        matches!(
+            view.interaction,
+            mouse::Interaction::Idle | mouse::Interaction::None
+        ),
+        "redaction promises a gesture outside crop"
+    );
+    view.point(r.center());
+    assert_eq!(view.interaction, mouse::Interaction::Crosshair);
+    let copy = view.action("copy").center();
+    view.point(copy);
+    assert_eq!(view.interaction, mouse::Interaction::Pointer);
+    let grip = view.bounds("capture-dock-grip".into()).center();
+    view.point(grip);
+    assert_eq!(view.interaction, mouse::Interaction::Grab);
+    let start = Point::new(r.center_x() + 7.5, r.y);
+    view.point(start);
+    assert_eq!(view.interaction, mouse::Interaction::ResizingVertically);
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(Point::new(start.x, start.y + 45.25));
+    assert_eq!(view.release(), event::Status::Captured);
+    let (_, _, messages) = view.finish();
+    assert!(matches!(messages.as_slice(), [Message::ResizeFrame(..)]));
+    apply(&mut e, messages);
+    let top = e.doc.as_ref().unwrap().crop_bounds();
+    assert_eq!(
+        (top.x, top.y, top.width, top.height),
+        (before.x, before.y + 50, before.width, before.height - 50)
+    );
+
+    let mut view = Screen::new(&e);
+    let r = selection_box(picture(view.viewport(), source), source, top);
+    let start = Point::new(r.x, r.center_y() + 7.5);
+    view.point(start);
+    assert_eq!(view.interaction, mouse::Interaction::ResizingHorizontally);
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(Point::new(start.x + 36.2, start.y));
+    assert_eq!(view.release(), event::Status::Captured);
+    let (_, _, messages) = view.finish();
+    assert!(matches!(messages.as_slice(), [Message::ResizeFrame(..)]));
+    apply(&mut e, messages);
+    let final_rect = e.doc.as_ref().unwrap().crop_bounds();
+    assert_eq!(
+        (
+            final_rect.x,
+            final_rect.y,
+            final_rect.width,
+            final_rect.height
+        ),
+        (top.x + 40, top.y, top.width - 40, top.height)
+    );
+    assert_eq!(e.doc.as_ref().unwrap().redactions().count(), 0);
+    click(&mut e, "select");
+    let mut view = Screen::new(&e);
+    view.point(outside);
+    assert!(
+        matches!(
+            view.interaction,
+            mouse::Interaction::Idle | mouse::Interaction::None
+        ),
+        "move promises a gesture outside crop"
+    );
+    view.point(r.center());
+    assert_eq!(view.interaction, mouse::Interaction::Move);
+}
+
+fn keyboard_press(key: keyboard::Key, modifiers: keyboard::Modifiers) -> Event {
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    })
+}
+
+/// Feed the same subscription callback used in the actual event loop, not a
+/// direct shortcut-to-update call. Do not poll tasks that could contact the host.
+fn send_keyboard(e: &mut Editor, key: keyboard::Key, modifiers: keyboard::Modifiers) {
+    let mut view = Screen::new(e);
+    let event = keyboard_press(key, modifiers);
+    let status = view.send(event.clone());
+    let (_, _, mut messages) = view.finish();
+    messages.extend(if e.dragging_dock {
+        super::routed_event(event, status, window::Id::unique())
+    } else {
+        super::core_event(event, status, window::Id::unique())
+    });
+    for msg in messages {
+        drop(e.update(msg));
+    }
+}
+
+#[test]
+fn capture_menu_blocks_edit_shortcuts_until_dismissed() {
+    let mut e = editor_with_sample(1080., 740.);
+    drag(&mut e, (180.25, 100.25), (940.75, 590.75), None);
+    click(&mut e, "redact");
+    let before = e.doc.as_ref().unwrap().crop_bounds();
+    let mut view = Screen::new(&e);
+    view.click("capture");
+    let (_, _, mut messages) = view.finish();
+    assert!(matches!(messages.as_slice(), [Message::ToggleCapture]));
+    drop(e.update(messages.pop().unwrap()));
+    assert!(e.capture_menu);
+
+    for (key, modifiers) in [
+        ("z", keyboard::Modifiers::COMMAND),
+        ("y", keyboard::Modifiers::COMMAND),
+        ("c", keyboard::Modifiers::COMMAND),
+        ("s", keyboard::Modifiers::COMMAND),
+        ("o", keyboard::Modifiers::COMMAND),
+        ("v", keyboard::Modifiers::NONE),
+        ("c", keyboard::Modifiers::NONE),
+    ] {
+        send_keyboard(&mut e, keyboard::Key::Character(key.into()), modifiers);
+        assert!(
+            e.capture_menu,
+            "{key} unexpectedly dismissed modal capture picker"
+        );
+        assert_eq!(
+            e.doc.as_ref().unwrap().crop_bounds(),
+            before,
+            "hidden edit from {key}"
+        );
+        assert_eq!(e.tool, Tool::Redact);
+        assert!(
+            e.busy.is_none(),
+            "{key} launched background operation through modal"
+        );
+        assert!(e.doc.as_ref().unwrap().can_undo());
+    }
+    send_keyboard(
+        &mut e,
+        keyboard::Key::Named(keyboard::key::Named::Escape),
+        keyboard::Modifiers::NONE,
+    );
+    assert!(!e.capture_menu);
+    send_keyboard(
+        &mut e,
+        keyboard::Key::Character("z".into()),
+        keyboard::Modifiers::COMMAND,
+    );
+    assert_eq!(
+        e.doc.as_ref().unwrap().crop_bounds(),
+        original_rect(e.doc.as_ref().unwrap())
+    );
+    send_keyboard(
+        &mut e,
+        keyboard::Key::Character("z".into()),
+        keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT,
+    );
+    assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), before);
+}
+
+#[test]
+fn escape_or_focus_loss_cancels_canvas_drags_and_escape_releases_dock() {
+    let mut e = editor_with_sample(1080., 740.);
+    drag(&mut e, (180.25, 100.25), (940.75, 590.75), None);
+    let crop = e.doc.as_ref().unwrap().crop_bounds();
+    let source = original_rect(e.doc.as_ref().unwrap());
+    for cancel in [
+        keyboard_press(
+            keyboard::Key::Named(keyboard::key::Named::Escape),
+            keyboard::Modifiers::NONE,
+        ),
+        Event::Window(window::Event::Unfocused),
+    ] {
+        let mut view = Screen::new(&e);
+        let fit = picture(view.viewport(), source);
+        view.point(project(fit, source, 350., 150.));
+        assert_eq!(view.press(), event::Status::Captured);
+        view.point(project(fit, source, 690., 400.));
+        let status = view.send(cancel.clone());
+        let (cache, renderer, mut messages) = view.finish();
+        messages.extend(super::core_event(cancel, status, window::Id::unique()));
+        for msg in messages {
+            drop(e.update(msg));
+        }
+        assert!(
+            e.pending.is_none(),
+            "cancelling the gesture should not ask to discard the document"
+        );
+        let mut view = Screen::reused(&e, cache, renderer);
+        view.point(project(fit, source, 720., 430.));
+        view.release();
+        assert!(view.messages.is_empty(), "cancelled drag emitted an edit");
+        assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), crop);
+    }
+    let mut view = Screen::new(&e);
+    let before_dock = view.bounds("capture-dock".into());
+    let active = selection_box(picture(view.viewport(), source), source, crop);
+    let grip = view.bounds("capture-dock-grip".into()).center();
+    view.point(grip);
+    assert_eq!(view.press(), event::Status::Captured);
+    let (_, _, mut messages) = view.finish();
+    assert!(matches!(messages.as_slice(), [Message::GrabDock]));
+    drop(e.update(messages.pop().unwrap()));
+    assert!(e.dragging_dock);
+    let pos = Point::new(active.x - 20., active.center_y());
+    let mut view = Screen::new(&e);
+    let event = Event::Mouse(mouse::Event::CursorMoved { position: pos });
+    view.cursor = mouse::Cursor::Available(pos);
+    let status = view.send(event.clone());
+    let (_, _, mut messages) = view.finish();
+    messages.extend(super::routed_event(event, status, window::Id::unique()));
+    for msg in messages {
+        drop(e.update(msg));
+    }
+    let moved_dock = Screen::new(&e).bounds("capture-dock".into());
+    assert_ne!(before_dock, moved_dock);
+    send_keyboard(
+        &mut e,
+        keyboard::Key::Named(keyboard::key::Named::Escape),
+        keyboard::Modifiers::NONE,
+    );
+    assert!(
+        !e.dragging_dock,
+        "Escape left toolbar attached to the pointer"
+    );
+    assert_eq!(before_dock, Screen::new(&e).bounds("capture-dock".into()));
+    assert!(e.pending.is_none());
+    assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), crop);
 }
 #[test]
 fn moving_and_resizing_selection_repositions_its_toolbar_and_can_be_undone() {
@@ -511,6 +772,7 @@ fn grip_relocates_dock_to_all_four_edges_without_editing_image() {
 fn real_crop_redact_undo_redo_and_copy_dispatch_are_source_pixel_correct() {
     for (w, h, scale) in [(1080., 740., 1.), (620., 480., 1.25), (380., 480., 1.5)] {
         let mut e = editor_with_sample(w, h);
+        e.preview_scale = scale;
         let original = e.doc.as_ref().unwrap().original_rgba();
         // Non-integer source coordinates avoid ambiguous boundary snapping; backwards
         // and forwards gestures deliberately cover the same integer output pixels.
@@ -624,6 +886,7 @@ fn zoomed_crop_never_displays_excluded_sentinel_pixels() {
         }
         let mut e = Editor::new();
         let _ = e.update(Message::Resize(Size::new(380., 480.)));
+        e.preview_scale = dpi;
         e.install(
             Document::from_rgba(8, 4, pixels).unwrap(),
             "Sentinel.png".into(),
@@ -684,6 +947,7 @@ fn zoomed_crop_never_displays_excluded_sentinel_pixels() {
 fn integer_physical_pointer_positions_at_fractional_scale() {
     for dpi in [1.25f32, 1.5] {
         let mut e = editor_with_sample(620., 480.);
+        e.preview_scale = dpi;
         click(&mut e, "redact");
         let doc = e.doc.as_ref().unwrap();
         let crop = doc.crop_bounds();
@@ -754,6 +1018,9 @@ fn headless_4k_trace() {
     black_box(view.frame(&theme, 1.)); // warm the displayed picture
     view.point(project(fit, c, 600.25, 420.25));
     assert_eq!(view.press(), event::Status::Captured);
+    // Both clients start timing with an already-active and rendered drag. Qt's
+    // offscreen reference warms a frame immediately after its mouse press too.
+    black_box(view.frame(&theme, 1.));
     let mut dispatch = Vec::new();
     let mut completed = Vec::new();
     for i in 0..30 {
@@ -770,6 +1037,13 @@ fn headless_4k_trace() {
         completed.push(t.elapsed().as_secs_f64() * 1000.);
         assert!(view.messages.is_empty());
     }
+    // Measure the process HWM during the drag, rather than after committing the
+    // crop. The Qt offscreen reference also excludes its crop-commit cost.
+    let peak = fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+        s.lines()
+            .find(|l| l.starts_with("VmHWM:"))
+            .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+    });
     assert_eq!(view.release(), event::Status::Captured);
     let ms = std::mem::take(&mut view.messages);
     drop(view);
@@ -777,11 +1051,6 @@ fn headless_4k_trace() {
     assert!(e.doc.as_ref().unwrap().crop_bounds().width < 3840);
     dispatch.sort_by(f64::total_cmp);
     completed.sort_by(f64::total_cmp);
-    let peak = fs::read_to_string("/proc/self/status").ok().and_then(|s| {
-        s.lines()
-            .find(|l| l.starts_with("VmHWM:"))
-            .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
-    });
     // p50 = midpoint of the two central samples; p95 = nearest rank 29 of 30.
     println!(
         "iced4k mode={} viewport=1080x740@1 scene=3840x2160 moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={:.4} dispatch_p95_ms={:.4} move_to_rgba_p50_ms={:.3} move_to_rgba_p95_ms={:.3} process_peak_kib={peak:?}",

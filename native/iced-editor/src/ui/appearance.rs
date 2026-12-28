@@ -59,7 +59,7 @@ pub(super) fn tokens(t: &Theme) -> Palette {
             overlay: hex(0xe2e6dd),
             text: hex(0x161a15),
             muted: hex(0x555e51),
-            faint: hex(0x727a6e),
+            faint: mix(hex(0xf9faf7), hex(0x161a15), 0.35),
             matte: hex(0xe4e8de),
             accent: hex(0x3e4a37),
             on_accent: hex(0xffffff),
@@ -83,6 +83,7 @@ pub(super) enum Icon {
     Redo,
     Copy,
     Save,
+    Pending,
 }
 impl Icon {
     pub(super) fn id(self) -> &'static str {
@@ -97,35 +98,27 @@ impl Icon {
             Self::Redo => "capture-action-redo",
             Self::Copy => "capture-action-copy",
             Self::Save => "capture-action-save",
+            Self::Pending => "capture-action-pending",
         }
     }
-    fn glyph(self) -> svg::Handle {
+    pub(super) fn glyph(self) -> svg::Handle {
         macro_rules! asset {
             ($file:literal) => {
-                include_bytes!(concat!(
-                    "../../../../src/pentad_capture/assets/icons/",
-                    $file,
-                    ".svg"
-                ))
-                .as_slice()
-            };
-        }
-        macro_rules! shell {
-            ($file:literal) => {
-                include_bytes!(concat!("../../assets/shell/", $file, "-symbolic.svg")).as_slice()
+                include_bytes!(concat!("../../assets/editor/", $file, ".svg")).as_slice()
             };
         }
         svg::Handle::from_memory(match self {
-            Self::Select => shell!("near-me"),
-            Self::Close => shell!("close"),
+            Self::Select => asset!("select"),
+            Self::Close => asset!("close"),
             Self::Open => asset!("open"),
-            Self::Capture => asset!("screenshot"),
-            Self::Crop => shell!("crop"),
-            Self::Redact => shell!("format-color-fill"),
-            Self::Undo => shell!("undo"),
-            Self::Redo => shell!("redo"),
-            Self::Copy => shell!("content-copy"),
-            Self::Save => shell!("save"),
+            Self::Capture => asset!("capture"),
+            Self::Crop => asset!("crop"),
+            Self::Redact => asset!("redact"),
+            Self::Undo => asset!("undo"),
+            Self::Redo => asset!("redo"),
+            Self::Copy => asset!("copy"),
+            Self::Save => asset!("save"),
+            Self::Pending => asset!("pending"),
         })
     }
 }
@@ -134,16 +127,113 @@ pub(super) enum Role {
     Plain,
     Primary,
     Selected,
+    Working,
 }
-fn ink(p: Palette, role: Role, enabled: bool) -> Color {
-    if !enabled {
-        p.faint
-    } else if matches!(role, Role::Primary) {
-        p.on_accent
-    } else {
-        p.text
+// Paint and inherited ink are chosen together; a button owns its complete hit
+// area's rest/hover/pressed/disabled state, not just the pixels of the SVG.
+pub(super) fn mix(from: Color, towards: Color, alpha: f32) -> Color {
+    Color::from_rgb(
+        from.r * (1. - alpha) + towards.r * alpha,
+        from.g * (1. - alpha) + towards.g * alpha,
+        from.b * (1. - alpha) + towards.b * alpha,
+    )
+}
+pub(super) const HINT_DELAY: Duration = Duration::from_millis(700);
+pub(super) fn hint_style(t: &Theme) -> container::Style {
+    let p = tokens(t);
+    panel(
+        if t.extended_palette().is_dark {
+            p.overlay
+        } else {
+            hex(0x1c211b)
+        },
+        hex(0xf2f4f1),
+        6.,
+    )
+}
+pub(super) fn action_style(
+    t: &Theme,
+    state: button::Status,
+    role: Role,
+    radius: f32,
+) -> button::Style {
+    use button::Status::*;
+    let p = tokens(t);
+    let layer = match state {
+        Hovered => 0.06,
+        Pressed => 0.12,
+        _ => 0.,
+    };
+    let (paint, ink) = match (state, role) {
+        (_, Role::Working) => (mix(p.raised, p.accent, 0.16), p.text),
+        (Disabled, _) => (Color::TRANSPARENT, p.faint),
+        (_, Role::Primary) => {
+            // The dark default accent itself sits at Lc44.2 with onAccent.
+            // Raise its filled surface slightly, preserving the shared sage token.
+            let tint = if t.extended_palette().is_dark {
+                0.035
+            } else {
+                0.
+            };
+            (mix(p.accent, p.text, tint + layer), p.on_accent)
+        }
+        (_, Role::Selected) => (mix(p.selected, p.text, layer), p.text),
+        (Hovered | Pressed, Role::Plain) => (mix(p.surface, p.text, layer), p.text),
+        (Active, Role::Plain) => (Color::TRANSPARENT, p.muted),
+    };
+    button::Style {
+        background: Some(paint.into()),
+        text_color: ink,
+        border: Border::default().rounded(radius),
+        ..Default::default()
     }
 }
+// Unlike iced::widget::Svg's hover status, a symbolic button's inherited ink
+// follows the ENTIRE 28/32-point button (including its padding).
+struct Symbol {
+    handle: svg::Handle,
+    size: f32,
+}
+impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Symbol {
+    fn size(&self) -> iced::Size<iced::Length> {
+        iced::Size::new(self.size.into(), self.size.into())
+    }
+    fn layout(
+        &mut self,
+        _: &mut iced::advanced::widget::Tree,
+        _: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::atomic(limits, self.size, self.size)
+    }
+    fn draw(
+        &self,
+        _: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _: iced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::svg::{Renderer as _, Svg};
+        let b = layout.bounds();
+        if let Some(clip) = b.intersection(viewport) {
+            renderer.draw_svg(
+                Svg::new(self.handle.clone()).color(style.text_color),
+                b,
+                clip,
+            );
+        }
+    }
+}
+pub(super) fn button_symbol<'a>(kind: Icon, size: u16) -> Element<'a, Message> {
+    Element::new(Symbol {
+        handle: kind.glyph(),
+        size: f32::from(size),
+    })
+}
+
 pub(super) fn panel(bg: Color, fg: Color, radius: f32) -> container::Style {
     container::Style {
         background: Some(bg.into()),
@@ -179,8 +269,7 @@ pub(super) fn action<'a>(
     msg: Option<Message>,
     pos: tooltip::Position,
 ) -> Element<'a, Message> {
-    let enabled = msg.is_some();
-    let mut label = row![icon(kind, 18, move |t| ink(tokens(t), role, enabled))]
+    let mut label = row![button_symbol(kind, 20)]
         .spacing(7)
         .align_y(Alignment::Center);
     if show_label {
@@ -197,36 +286,83 @@ pub(super) fn action<'a>(
     let b = button(container(label).center_y(22))
         .padding([6, if show_label { 10 } else { 8 }])
         .on_press_maybe(msg)
-        .style(move |t, s| {
-            let p = tokens(t);
-            let bg = match (role, s) {
-                (Role::Selected, button::Status::Hovered | button::Status::Pressed) => {
-                    p.selected_focus
-                }
-                (_, button::Status::Disabled) => Color::TRANSPARENT,
-                (Role::Primary, button::Status::Hovered | button::Status::Pressed) => {
-                    p.accent.scale_alpha(0.82)
-                }
-                (_, button::Status::Pressed) => p.focus,
-                (_, button::Status::Hovered) => p.hover,
-                (Role::Plain, _) => Color::TRANSPARENT,
-                (Role::Primary, _) => p.accent,
-                (Role::Selected, _) => p.selected,
-            };
-            button::Style {
-                background: Some(bg.into()),
-                text_color: ink(p, role, enabled),
-                border: Border::default().rounded(7),
-                ..Default::default()
-            }
-        });
+        .style(move |t, s| action_style(t, s, role, 8.));
     tooltip(container(b).id(kind.id()), text(hint).size(12), pos)
-        .style(|t| {
-            let p = tokens(t);
-            panel(p.overlay, p.text, 6.)
-        })
+        .style(hint_style)
         .padding(7)
-        .gap(5)
-        .delay(Duration::from_millis(700))
+        .gap(6)
+        .delay(HINT_DELAY)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Same APCA-W3 lightness response as Pentad Shell's design-token checks.
+    fn lc(ink: Color, fill: Color) -> f32 {
+        fn luminance(c: Color) -> f32 {
+            let y =
+                c.r.powf(2.4) * 0.2126729 + c.g.powf(2.4) * 0.7151522 + c.b.powf(2.4) * 0.072175;
+            if y < 0.022 {
+                y + (0.022 - y).powf(1.414)
+            } else {
+                y
+            }
+        }
+        let (ink, fill) = (luminance(ink), luminance(fill));
+        if (ink - fill).abs() < 0.0005 {
+            return 0.;
+        }
+        if fill > ink {
+            let value = (fill.powf(0.56) - ink.powf(0.57)) * 1.14;
+            if value < 0.1 {
+                0.
+            } else {
+                (value - 0.027) * 100.
+            }
+        } else {
+            let value = (fill.powf(0.65) - ink.powf(0.62)) * 1.14;
+            if value > -0.1 {
+                0.
+            } else {
+                (value + 0.027).abs() * 100.
+            }
+        }
+    }
+    fn surface(theme: &Theme, style: &button::Style) -> Color {
+        match style.background {
+            Some(iced::Background::Color(c)) => mix(tokens(theme).surface, c, c.a),
+            _ => panic!("a rail action must have a predictable solid surface"),
+        }
+    }
+    #[test]
+    fn action_inks_meet_shell_contrast_roles_and_primary_is_not_a_toggle() {
+        use button::Status::*;
+        for t in [Theme::Dark, Theme::Light] {
+            let disabled = action_style(&t, Disabled, Role::Plain, 16.);
+            let idle = action_style(&t, Active, Role::Plain, 16.);
+            let dim = lc(disabled.text_color, surface(&t, &disabled));
+            let normal = lc(idle.text_color, surface(&t, &idle));
+            assert!(
+                dim >= 30. && normal >= dim + 15.,
+                "disabled {dim}, idle {normal}"
+            );
+            for status in [Active, Hovered, Pressed] {
+                for (role, level) in [
+                    (Role::Plain, 45.),
+                    (Role::Selected, 60.),
+                    (Role::Primary, 45.),
+                ] {
+                    let style = action_style(&t, status, role, 16.);
+                    assert!(lc(style.text_color, surface(&t, &style)) >= level);
+                }
+            }
+            let copy = action_style(&t, Active, Role::Primary, 16.);
+            let selected = action_style(&t, Active, Role::Selected, 16.);
+            assert_ne!(copy.background, selected.background);
+            let busy = action_style(&t, Disabled, Role::Working, 16.);
+            assert!(lc(busy.text_color, surface(&t, &busy)) >= 60.);
+            assert_ne!(busy.background, disabled.background);
+        }
+    }
 }

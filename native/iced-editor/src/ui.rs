@@ -57,6 +57,8 @@ enum Message {
     CopyDone(Result<(), String>),
     SaveDone(Result<Option<String>, String>),
     Resize(Size),
+    Opened(window::Id, Size),
+    ScaleFactor(window::Id, f32),
     Moved(Point),
     GrabDock,
     DockPointer(Point),
@@ -88,7 +90,7 @@ impl std::fmt::Debug for Message {
             Self::Save => "Save",
             Self::CopyDone(_) => "Copy result",
             Self::SaveDone(_) => "Save result",
-            Self::Resize(_) => "Resize",
+            Self::Resize(_) | Self::Opened(..) | Self::ScaleFactor(..) => "Resize",
             Self::Moved(_) => "Move",
             Self::GrabDock | Self::DockPointer(_) | Self::ReleaseDock => "Dock",
             Self::Closed(_) => "Closed",
@@ -125,6 +127,8 @@ struct Editor {
     patch: Option<surface::CropPatch>,
     dock: Option<shell::Dock>,
     dragging_dock: bool,
+    dock_before_drag: Option<shell::Dock>,
+    preview_scale: f32,
     size: Size,
     pos: Option<Point>,
     window: Option<window::Id>,
@@ -149,6 +153,8 @@ impl Editor {
             patch: None,
             dock: None,
             dragging_dock: false,
+            dock_before_drag: None,
+            preview_scale: 1.,
             size: Size::new(1000., 680.),
             pos: None,
             window: None,
@@ -177,6 +183,7 @@ impl Editor {
         };
         let (id, task) = window::open(settings);
         self.window = Some(id);
+        self.preview_scale = 0.; // Unknown until the native window reports its scale.
         task.map(|_| Message::None)
     }
     fn install(&mut self, doc: Document, name: String) {
@@ -187,6 +194,7 @@ impl Editor {
         self.patch = surface::CropPatch::new(&doc);
         self.dock = None;
         self.dragging_dock = false;
+        self.dock_before_drag = None;
         self.doc = Some(doc);
         self.name = name;
         self.tool = Tool::Crop;
@@ -203,7 +211,11 @@ impl Editor {
         })
     }
     fn editable(&self) -> bool {
-        self.doc.is_some() && self.busy.is_none() && self.pending.is_none()
+        self.doc.is_some()
+            && self.busy.is_none()
+            && self.pending.is_none()
+            && !self.capture_menu
+            && !self.dragging_dock
     }
     fn request(&mut self, req: Request) -> Task<Message> {
         if self.busy.is_some() || self.pending.is_some() {
@@ -215,6 +227,8 @@ impl Editor {
             }
         }
         self.capture_menu = false;
+        self.dragging_dock = false;
+        self.dock_before_drag = None;
         self.bump();
         if self.dirty {
             self.pending = Some(req);
@@ -302,7 +316,9 @@ impl Editor {
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
-            Message::Open => return self.request(Request::Open),
+            Message::Open if !self.capture_menu && !self.dragging_dock => {
+                return self.request(Request::Open);
+            }
             Message::Dropped(p) => return self.request(Request::Path(p)),
             Message::Capture(m) => return self.request(Request::Capture(m)),
             Message::Close => return self.request(Request::Close),
@@ -314,9 +330,15 @@ impl Editor {
             Message::Cancel => {
                 self.pending = None;
                 self.capture_menu = false;
+                if self.dragging_dock {
+                    self.dock = self.dock_before_drag.take();
+                    self.dragging_dock = false;
+                }
                 self.bump();
             }
-            Message::ToggleCapture if self.busy.is_none() && self.pending.is_none() => {
+            Message::ToggleCapture
+                if self.busy.is_none() && self.pending.is_none() && !self.dragging_dock =>
+            {
                 self.capture_menu = !self.capture_menu;
                 self.bump();
             }
@@ -331,8 +353,22 @@ impl Editor {
                     self.bump();
                 }
             }
+            Message::Opened(id, size) if self.window == Some(id) => {
+                self.size = size;
+                self.bump();
+                return window::scale_factor(id).map(move |scale| Message::ScaleFactor(id, scale));
+            }
+            Message::ScaleFactor(id, scale)
+                if self.window == Some(id) && scale.is_finite() && scale > 0. =>
+            {
+                if self.preview_scale != scale {
+                    self.preview_scale = scale;
+                    self.bump();
+                }
+            }
             Message::Moved(p) => self.pos = Some(p),
             Message::GrabDock if self.editable() => {
+                self.dock_before_drag = self.dock;
                 self.dragging_dock = true;
                 self.bump();
             }
@@ -341,7 +377,10 @@ impl Editor {
                     self.dock = Some(shell::Dock::near(surface::selection(self.size, d), p));
                 }
             }
-            Message::ReleaseDock => self.dragging_dock = false,
+            Message::ReleaseDock => {
+                self.dragging_dock = false;
+                self.dock_before_drag = None;
+            }
             Message::Closed(id) if self.window == Some(id) => {
                 self.window = None;
                 if let Some(mode) = self.waiting_close.take() {
@@ -665,9 +704,9 @@ fn core_event(event: Event, _: iced::event::Status, id: window::Id) -> Option<Me
             repeat: false,
             ..
         }) => shortcuts(key, modifiers),
-        Event::Window(window::Event::Resized(s) | window::Event::Opened { size: s, .. }) => {
-            Some(Message::Resize(s))
-        }
+        Event::Window(window::Event::Opened { size, .. }) => Some(Message::Opened(id, size)),
+        Event::Window(window::Event::Resized(s)) => Some(Message::Resize(s)),
+        Event::Window(window::Event::Rescaled(scale)) => Some(Message::ScaleFactor(id, scale)),
         Event::Window(window::Event::Moved(p)) => Some(Message::Moved(p)),
         Event::Window(window::Event::CloseRequested) => Some(Message::Close),
         Event::Window(window::Event::Closed) => Some(Message::Closed(id)),

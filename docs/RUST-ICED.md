@@ -35,9 +35,17 @@ An explicit local file dialog uses the native platform's normal mechanism.
 
 ![Compact light-theme editor](screenshots/iced-compact.png)
 
+![Right-edge dock](screenshots/iced-side-dock.png)
+
 These are rendered by the production iced widgets against a synthetic source image,
 not design mockups. The selection has eight resize handles and the floating dock
-can be moved to any edge. Only functional controls in the first milestone are shown.
+can be moved to any edge. Only functional controls in the first milestone are shown. The polished native
+symbols use one 24-unit optical grid and consistent stroke weight, state-aware
+ink, a distinctly filled Copy action and standard Shell timing for delayed hints.
+The 320–1080-point layouts, enabled/disabled states and both palettes are tested.
+The contrast test applies the Shell's APCA design-token thresholds to the actual
+button backgrounds and inks. Escape cancels an active drag and restores the
+prior dock; editor shortcuts cannot modify or export behind the capture menu.
 
 ## Architecture
 
@@ -48,7 +56,11 @@ can be moved to any edge. Only functional controls in the first milestone are sh
   the original remains unchanged and new files never overwrite existing files.
 - `ui.rs` / `ui/`: production iced editor using the existing Geist font and
   Capture icons under their existing license notices. The fitted source image, selection frame, floating dock and edit/gesture overlays
-  are separate from export rendering. Viewport
+  are separate from export rendering. At a known 1× native scale, a single
+  fit-sized premultiplied-alpha-aware preview (at most 4,194,304 samples) is
+  cached by source identity and size; dragging does not repeat 4K CPU resampling.
+  Unknown or fractional/higher scale uses the established full-resolution
+  preview path. Source geometry and exact full-size export remain unchanged. Viewport
   points map to original-image pixel coordinates, not screen coordinates.
 - `platform.rs`: capture and clipboard are separate from editor logic. Linux
   acquisition uses the desktop Screenshot Portal chooser, or explicit local
@@ -123,6 +135,30 @@ an overall speedup; GPU/dirty-layer performance and clipboard round-trip latency
 are open release gates. Do not market the experimental editor as a faster
 replacement until those are verified on actual desktop sessions.
 
+## Follow-up optimization and icon polish
+
+The second benchmark corrects the warmup and peak-RSS boundary: both contenders
+warm **after** mouse press and measure before crop commit; the first iced revision
+was rebuilt from commit `23b7fd7` with only these benchmark protocol adjustments.
+The updated script rotates three contenders for seven fresh processes each on one
+CPU. The [raw evidence](benchmarks/iced-gui-4k-polished.json) includes the source
+and executable hashes. Same 4K source, 1080 × 740 at 1×, 30 moves.
+
+| Metric (median) | Qt RC1 | First Rust/iced | Optimized Rust/iced |
+| --- | ---: | ---: | ---: |
+| Process → first offscreen RGBA | 1219.1 ms | 116.6 ms | 119.1 ms |
+| Peak process RSS | 189.0 MiB | 78.5 MiB | 51.8 MiB |
+| Pointer dispatch | 0.070 ms | 0.035 ms | 0.033 ms |
+| Pointer dispatch + full RGBA repaint/readback | 7.97 ms | 21.63 ms | 13.72 ms |
+| Median of per-run repaint p95 | 13.01 ms | 69.08 ms | 18.33 ms |
+
+Against the protocol-matched first Rust build, full repaint/readback drops by
+36.6% and measured peak RSS by 34.0%, with similar startup. Qt remains faster at
+full CPU repaint/readback. The lab timings vary, and the headless renderer allocates
+a fresh full-window buffer and converts it to RGBA each time; native compositor
+presentation, fractional-DPI latency, GPU results and real clipboard transfer
+are not established. The original source raster and pixel-exact export are unchanged.
+
 ## Validation and release gate
 
 Run tests separately, with the GUI proof harness opt-in:
@@ -132,6 +168,11 @@ cargo test --locked --no-default-features
 cargo test --locked --no-default-features --features platform
 cargo test --locked --features proof
 ```
+
+The final local optimized test run passed 36 tests (including 10 actual UI proof
+groups), zero failures; two host integrations and two opt-in benchmarks were
+ignored by default. Hosted CI must still establish private D-Bus/X11 fixture
+results, and live compositor capture remains to be tested.
 
 The Cairo comparison uses the current implementation as the pixel oracle, not
 a new approximation. Compare the same synthetic 4K scene, exact edits and output

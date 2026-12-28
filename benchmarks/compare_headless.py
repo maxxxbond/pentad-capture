@@ -6,6 +6,8 @@ This is process-to-first-offscreen-RGBA, not desktop startup/drag-to-photon.
 Run at rest, optionally pinned to one logical CPU. No display or clipboard.
 """
 import argparse
+import hashlib
+import platform
 import json
 import os
 import re
@@ -79,6 +81,7 @@ def main():
     p.add_argument('--qt-python',required=True,type=Path)
     p.add_argument('--qt-pythonpath',required=True,type=Path)
     p.add_argument('--iced-test-bin',required=True,type=Path)
+    p.add_argument('--iced-baseline-bin',type=Path,help='Optional prior Rust build for a rotated three-way run')
     p.add_argument('--cpu',type=int)
     p.add_argument('--runs',type=int,default=5)
     p.add_argument('--output',type=Path,required=True)
@@ -94,9 +97,13 @@ def main():
     qt_env=dict(env,PYTHONPATH=str(a.qt_pythonpath.resolve()))
     cmds={'qt':[str(a.qt_python.absolute()),str(HERE/'qt_headless.py'),str(a.input.resolve())],
           'iced':[str(a.iced_test_bin.resolve()),'--exact','ui::proof::headless_4k_trace','--ignored','--nocapture','--test-threads=1']}
+    if a.iced_baseline_bin:
+        cmds['iced_previous']=[str(a.iced_baseline_bin.resolve()),*cmds['iced'][1:]]
     raw={name:[] for name in cmds}
+    order=list(cmds)
     for i in range(a.runs):
-        for name in (['qt','iced'] if i%2==0 else ['iced','qt']):
+        # Rotate all contenders; do not time concurrently or give a backend all the first runs.
+        for name in order[i%len(order):]+order[:i%len(order)]:
             ready,lines=trace(cmds[name],qt_env if name=='qt' else env)
             row=(qt_result if name=='qt' else iced_result)(lines)
             if name=='qt' and not row['native_png']:
@@ -113,6 +120,10 @@ def main():
              for name,rows in raw.items()}
     output={'mode':'headless_no_compositor','viewport':[1080,740],'source':[3840,2160],
             'scale':1,'moves':30,'cpu_affinity':sorted(os.sched_getaffinity(0)),
+            'source_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest(),
+            'platform':platform.platform(),
+            'executable_sha256':{k:hashlib.sha256(Path(v[0]).read_bytes()).hexdigest()
+                                 for k,v in cmds.items() if k != 'qt'},
             'raw':raw,'summary':summary}
     a.output.write_text(json.dumps(output,indent=2)+'\n')
     print(json.dumps(summary,indent=2))

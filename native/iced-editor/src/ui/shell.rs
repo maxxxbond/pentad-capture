@@ -1,9 +1,10 @@
 //! The Shell screenshot workspace: source-space canvas, selection frame and one dock.
 //! Geometry follows quickshell/logic/screenshot-toolbar.mjs, not the standalone Qt bars.
+use super::appearance::{HINT_DELAY, action_style, button_symbol, hint_style, mix};
 use super::*;
+use iced::mouse;
 use iced::widget::column;
 use iced::widget::{Row, mouse_area, opaque, pin};
-use iced::{Color, mouse};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Edge {
     Bottom,
@@ -54,34 +55,41 @@ struct Layout {
     grip: f32,
     gap: f32,
     divide: f32,
+    hint: tooltip::Position,
 }
 impl Layout {
     fn new(size: Size, active: iced::Rectangle, dock: Option<Dock>) -> Self {
-        let narrow = size.width < 380. || size.height < 380.;
-        let (cell, pad, grip, gap, divide) = if size.width.min(size.height) < 340. {
-            (28., 4., 10., 0., 1.)
-        } else if narrow {
-            (28., 5., 12., 1., 3.)
-        } else {
-            (28., 8., 14., 2., 7.)
-        };
-        let length = 2. * pad + 10. * cell + grip + 3. * divide + 13. * gap;
-        let thick = 2. * pad + cell;
         let room = |edge| match edge {
             Edge::Bottom => size.height - active.y - active.height,
             Edge::Top => active.y,
             Edge::Right => size.width - active.x - active.width,
             Edge::Left => active.x,
         };
-        let edge = if room(Edge::Bottom) >= thick + 18. {
+        // Preserve the artwork: try the exterior bottom, then top. Layout density
+        // depends on the selected rail's own axis, not the other screen dimension.
+        let edge = if room(Edge::Bottom) >= 62. {
             Edge::Bottom
-        } else if room(Edge::Top) >= thick + 18. {
+        } else if room(Edge::Top) >= 62. {
             Edge::Top
         } else {
             Edge::Bottom
         };
         let dock = dock.unwrap_or(Dock { edge, t: 0.5 });
         let hor = dock.edge.across();
+        let span = if hor { size.width } else { size.height };
+        // One 28-point minimum target per action even at 320. Larger windows
+        // get 32-point targets, a wider grip and evenly spaced action zones.
+        let (cell, pad, grip, gap, divide) = if span >= 420. {
+            (32., 6., 18., 2., 7.)
+        } else if span >= 374. {
+            (28., 6., 14., 2., 5.)
+        } else if span >= 340. {
+            (28., 5., 12., 1., 3.)
+        } else {
+            (28., 4., 10., 0., 1.)
+        };
+        let length = 2. * pad + 10. * cell + grip + 3. * divide + 13. * gap;
+        let thick = 2. * pad + cell;
         let (w, h) = if hor {
             (length, thick)
         } else {
@@ -114,13 +122,26 @@ impl Layout {
         } else {
             active.y + active.height + 10.
         };
+        let r = iced::Rectangle {
+            x: x.clamp(8., (size.width - w - 8.).max(8.)),
+            y: y.clamp(8., (size.height - h - 8.).max(8.)),
+            width: w,
+            height: h,
+        };
+        let hint = if hor {
+            if size.height - r.y - r.height >= 38. {
+                tooltip::Position::Bottom
+            } else {
+                tooltip::Position::Top
+            }
+        } else if size.width - r.x - r.width >= 180. {
+            tooltip::Position::Right
+        } else {
+            tooltip::Position::Left
+        };
         Self {
-            r: iced::Rectangle {
-                x: x.clamp(8., (size.width - w - 8.).max(8.)),
-                y: y.clamp(8., (size.height - h - 8.).max(8.)),
-                width: w,
-                height: h,
-            },
+            r,
+            hint,
             horizontal: hor,
             cell,
             pad,
@@ -137,72 +158,31 @@ fn chip<'a>(
     msg: Option<Message>,
     l: Layout,
 ) -> Element<'a, Message> {
-    let enabled = msg.is_some();
-    let ink = move |t: &Theme| {
-        let p = tokens(t);
-        if !enabled {
-            p.faint
-        } else if matches!(role, Role::Primary | Role::Selected) {
-            p.accent
-        } else {
-            p.muted
-        }
+    let art = if matches!(role, Role::Working) {
+        Icon::Pending
+    } else {
+        i
     };
-    let b = button(container(icon(i, 18, ink)).center(l.cell))
+    let icon_size = if l.cell >= 32. { 22 } else { 20 };
+    let b = button(container(button_symbol(art, icon_size)).center(l.cell))
         .width(l.cell)
         .height(l.cell)
         .padding(0)
         .on_press_maybe(msg)
-        .style(move |t, s| {
-            let p = tokens(t);
-            let bg = match (role, s) {
-                (_, button::Status::Disabled) => Color::TRANSPARENT,
-                (Role::Primary | Role::Selected, s) => {
-                    let a = if s == button::Status::Hovered {
-                        0.18
-                    } else {
-                        0.10
-                    };
-                    Color::from_rgb(
-                        p.raised.r * (1. - a) + p.accent.r * a,
-                        p.raised.g * (1. - a) + p.accent.g * a,
-                        p.raised.b * (1. - a) + p.accent.b * a,
-                    )
-                }
-                (_, button::Status::Pressed) => p.focus,
-                (_, button::Status::Hovered) => p.hover,
-                _ => Color::TRANSPARENT,
-            };
-            button::Style {
-                background: Some(bg.into()),
-                text_color: ink(t),
-                border: Border::default().rounded(l.cell / 2.),
-                ..Default::default()
-            }
-        });
-    tooltip(
-        container(b).id(i.id()),
-        text(label).size(12),
-        if l.horizontal {
-            tooltip::Position::Top
-        } else {
-            tooltip::Position::FollowCursor
-        },
-    )
-    .delay(std::time::Duration::from_millis(700))
-    .gap(5)
-    .padding(7)
-    .style(|t| {
-        let p = tokens(t);
-        panel(p.overlay, p.text, 6.)
-    })
-    .into()
+        .style(move |t, s| action_style(t, s, role, l.cell / 2.));
+    tooltip(container(b).id(i.id()), text(label).size(12), l.hint)
+        .delay(HINT_DELAY)
+        .gap(l.pad + 6.)
+        .padding(7)
+        .style(hint_style)
+        .into()
 }
+
 fn divider(l: Layout) -> Element<'static, Message> {
     let (w, h) = if l.horizontal { (1., 16.) } else { (16., 1.) };
     let bg = container(Space::new().width(w).height(h)).style(|t| {
         let p = tokens(t);
-        panel(p.faint.scale_alpha(0.30), p.text, 0.)
+        panel(mix(p.surface, p.text, 0.16), p.text, 0.)
     });
     let (w, h) = if l.horizontal {
         (l.divide, l.cell)
@@ -211,11 +191,21 @@ fn divider(l: Layout) -> Element<'static, Message> {
     };
     container(bg).center_x(w).center_y(h).into()
 }
-fn grip(l: Layout, held: bool) -> Element<'static, Message> {
+fn grip(l: Layout, held: bool, enabled: bool) -> Element<'static, Message> {
     let dot = || {
-        container(Space::new().width(2.5).height(2.5)).style(|t| {
+        container(Space::new().width(2.5).height(2.5)).style(move |t| {
             let p = tokens(t);
-            panel(p.muted, p.text, 2.)
+            panel(
+                if held {
+                    p.accent
+                } else if enabled {
+                    p.muted
+                } else {
+                    p.faint
+                },
+                p.text,
+                2.,
+            )
         })
     };
     let nums = if l.horizontal { (2, 3) } else { (3, 2) };
@@ -232,24 +222,28 @@ fn grip(l: Layout, held: bool) -> Element<'static, Message> {
     } else {
         (l.cell, l.grip)
     };
-    mouse_area(
-        container(dots)
-            .center_x(w)
-            .center_y(h)
-            .id("capture-dock-grip"),
-    )
-    .on_press(Message::GrabDock)
-    .on_release(Message::ReleaseDock)
-    .interaction(if held {
-        mouse::Interaction::Grabbing
+    let area = container(dots)
+        .center_x(w)
+        .center_y(h)
+        .id("capture-dock-grip");
+    if enabled || held {
+        mouse_area(area)
+            .on_press(Message::GrabDock)
+            .on_release(Message::ReleaseDock)
+            .interaction(if held {
+                mouse::Interaction::Grabbing
+            } else {
+                mouse::Interaction::Grab
+            })
+            .into()
     } else {
-        mouse::Interaction::Grab
-    })
-    .into()
+        area.into()
+    }
 }
+
 fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
     let edit = e.editable() && !e.capture_menu;
-    let available = e.busy.is_none() && e.pending.is_none();
+    let available = e.busy.is_none() && e.pending.is_none() && !e.dragging_dock;
     let sel = |t| {
         if e.tool == t {
             Role::Selected
@@ -259,11 +253,15 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
     };
     let doc = e.doc.as_ref().unwrap();
     let v = vec![
-        grip(l, e.dragging_dock),
+        grip(l, e.dragging_dock, edit),
         chip(
             Icon::Open,
             "Open PNG",
-            Role::Plain,
+            if e.busy == Some(Busy::Opening) {
+                Role::Working
+            } else {
+                Role::Plain
+            },
             available.then_some(Message::Open),
             l,
         ),
@@ -319,14 +317,22 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
         chip(
             Icon::Save,
             "Save as PNG",
-            Role::Plain,
+            if e.busy == Some(Busy::Saving) {
+                Role::Working
+            } else {
+                Role::Plain
+            },
             edit.then_some(Message::Save),
             l,
         ),
         chip(
             Icon::Copy,
             "Copy image",
-            Role::Primary,
+            if e.busy == Some(Busy::Copying) {
+                Role::Working
+            } else {
+                Role::Primary
+            },
             edit.then_some(Message::Copy),
             l,
         ),
@@ -357,8 +363,8 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
             .id("capture-dock")
             .style(move |t| {
                 let p = tokens(t);
-                let mut s = panel(p.surface, p.text, 22.);
-                s.border = s.border.color(p.faint.scale_alpha(0.26)).width(1);
+                let mut s = panel(p.surface, p.text, l.r.width.min(l.r.height) / 2.);
+                s.border = s.border.color(mix(p.surface, p.text, 0.16)).width(1);
                 s
             }),
     )
@@ -381,6 +387,7 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
             doc: d,
             handle: h,
             patch: e.patch.as_ref(),
+            scale: e.preview_scale,
         });
         let marks = Canvas::new(Marks {
             doc: d,
