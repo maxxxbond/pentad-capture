@@ -1,0 +1,484 @@
+//! The Shell screenshot workspace: source-space canvas, selection frame and one dock.
+//! Geometry follows quickshell/logic/screenshot-toolbar.mjs, not the standalone Qt bars.
+use super::*;
+use iced::widget::column;
+use iced::widget::{Row, mouse_area, opaque, pin};
+use iced::{Color, mouse};
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Edge {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+impl Edge {
+    fn across(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dock {
+    edge: Edge,
+    t: f32,
+}
+impl Dock {
+    pub fn near(r: iced::Rectangle, p: Point) -> Self {
+        let ends = [
+            (Edge::Top, (p.y - r.y).abs()),
+            (Edge::Bottom, (p.y - r.y - r.height).abs()),
+            (Edge::Left, (p.x - r.x).abs()),
+            (Edge::Right, (p.x - r.x - r.width).abs()),
+        ];
+        let edge = ends
+            .into_iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0;
+        let t = if edge.across() {
+            (p.x - r.x) / r.width.max(1.)
+        } else {
+            (p.y - r.y) / r.height.max(1.)
+        };
+        Self {
+            edge,
+            t: t.clamp(0., 1.),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Layout {
+    r: iced::Rectangle,
+    horizontal: bool,
+    cell: f32,
+    pad: f32,
+    grip: f32,
+    gap: f32,
+    divide: f32,
+}
+impl Layout {
+    fn new(size: Size, active: iced::Rectangle, dock: Option<Dock>) -> Self {
+        let narrow = size.width < 380. || size.height < 380.;
+        let (cell, pad, grip, gap, divide) = if size.width.min(size.height) < 340. {
+            (28., 4., 10., 0., 1.)
+        } else if narrow {
+            (28., 5., 12., 1., 3.)
+        } else {
+            (28., 8., 14., 2., 7.)
+        };
+        let length = 2. * pad + 10. * cell + grip + 3. * divide + 13. * gap;
+        let thick = 2. * pad + cell;
+        let room = |edge| match edge {
+            Edge::Bottom => size.height - active.y - active.height,
+            Edge::Top => active.y,
+            Edge::Right => size.width - active.x - active.width,
+            Edge::Left => active.x,
+        };
+        let edge = if room(Edge::Bottom) >= thick + 18. {
+            Edge::Bottom
+        } else if room(Edge::Top) >= thick + 18. {
+            Edge::Top
+        } else {
+            Edge::Bottom
+        };
+        let dock = dock.unwrap_or(Dock { edge, t: 0.5 });
+        let hor = dock.edge.across();
+        let (w, h) = if hor {
+            (length, thick)
+        } else {
+            (thick, length)
+        };
+        let inside = room(dock.edge) < thick + 18.;
+        let x = if hor {
+            active.x + active.width * dock.t - w / 2.
+        } else if matches!(dock.edge, Edge::Left) {
+            if inside {
+                active.x + 10.
+            } else {
+                active.x - 10. - w
+            }
+        } else if inside {
+            active.x + active.width - w - 10.
+        } else {
+            active.x + active.width + 10.
+        };
+        let y = if !hor {
+            active.y + active.height * dock.t - h / 2.
+        } else if matches!(dock.edge, Edge::Top) {
+            if inside {
+                active.y + 10.
+            } else {
+                active.y - 10. - h
+            }
+        } else if inside {
+            active.y + active.height - h - 10.
+        } else {
+            active.y + active.height + 10.
+        };
+        Self {
+            r: iced::Rectangle {
+                x: x.clamp(8., (size.width - w - 8.).max(8.)),
+                y: y.clamp(8., (size.height - h - 8.).max(8.)),
+                width: w,
+                height: h,
+            },
+            horizontal: hor,
+            cell,
+            pad,
+            grip,
+            gap,
+            divide,
+        }
+    }
+}
+fn chip<'a>(
+    i: Icon,
+    label: &'static str,
+    role: Role,
+    msg: Option<Message>,
+    l: Layout,
+) -> Element<'a, Message> {
+    let enabled = msg.is_some();
+    let ink = move |t: &Theme| {
+        let p = tokens(t);
+        if !enabled {
+            p.faint
+        } else if matches!(role, Role::Primary | Role::Selected) {
+            p.accent
+        } else {
+            p.muted
+        }
+    };
+    let b = button(container(icon(i, 18, ink)).center(l.cell))
+        .width(l.cell)
+        .height(l.cell)
+        .padding(0)
+        .on_press_maybe(msg)
+        .style(move |t, s| {
+            let p = tokens(t);
+            let bg = match (role, s) {
+                (_, button::Status::Disabled) => Color::TRANSPARENT,
+                (Role::Primary | Role::Selected, s) => {
+                    let a = if s == button::Status::Hovered {
+                        0.18
+                    } else {
+                        0.10
+                    };
+                    Color::from_rgb(
+                        p.raised.r * (1. - a) + p.accent.r * a,
+                        p.raised.g * (1. - a) + p.accent.g * a,
+                        p.raised.b * (1. - a) + p.accent.b * a,
+                    )
+                }
+                (_, button::Status::Pressed) => p.focus,
+                (_, button::Status::Hovered) => p.hover,
+                _ => Color::TRANSPARENT,
+            };
+            button::Style {
+                background: Some(bg.into()),
+                text_color: ink(t),
+                border: Border::default().rounded(l.cell / 2.),
+                ..Default::default()
+            }
+        });
+    tooltip(
+        container(b).id(i.id()),
+        text(label).size(12),
+        if l.horizontal {
+            tooltip::Position::Top
+        } else {
+            tooltip::Position::FollowCursor
+        },
+    )
+    .delay(std::time::Duration::from_millis(700))
+    .gap(5)
+    .padding(7)
+    .style(|t| {
+        let p = tokens(t);
+        panel(p.overlay, p.text, 6.)
+    })
+    .into()
+}
+fn divider(l: Layout) -> Element<'static, Message> {
+    let (w, h) = if l.horizontal { (1., 16.) } else { (16., 1.) };
+    let bg = container(Space::new().width(w).height(h)).style(|t| {
+        let p = tokens(t);
+        panel(p.faint.scale_alpha(0.30), p.text, 0.)
+    });
+    let (w, h) = if l.horizontal {
+        (l.divide, l.cell)
+    } else {
+        (l.cell, l.divide)
+    };
+    container(bg).center_x(w).center_y(h).into()
+}
+fn grip(l: Layout, held: bool) -> Element<'static, Message> {
+    let dot = || {
+        container(Space::new().width(2.5).height(2.5)).style(|t| {
+            let p = tokens(t);
+            panel(p.muted, p.text, 2.)
+        })
+    };
+    let nums = if l.horizontal { (2, 3) } else { (3, 2) };
+    let mut dots = Column::new().spacing(2.5);
+    for _ in 0..nums.1 {
+        let mut line = Row::new().spacing(2.5);
+        for _ in 0..nums.0 {
+            line = line.push(dot());
+        }
+        dots = dots.push(line);
+    }
+    let (w, h) = if l.horizontal {
+        (l.grip, l.cell)
+    } else {
+        (l.cell, l.grip)
+    };
+    mouse_area(
+        container(dots)
+            .center_x(w)
+            .center_y(h)
+            .id("capture-dock-grip"),
+    )
+    .on_press(Message::GrabDock)
+    .on_release(Message::ReleaseDock)
+    .interaction(if held {
+        mouse::Interaction::Grabbing
+    } else {
+        mouse::Interaction::Grab
+    })
+    .into()
+}
+fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
+    let edit = e.editable() && !e.capture_menu;
+    let available = e.busy.is_none() && e.pending.is_none();
+    let sel = |t| {
+        if e.tool == t {
+            Role::Selected
+        } else {
+            Role::Plain
+        }
+    };
+    let doc = e.doc.as_ref().unwrap();
+    let v = vec![
+        grip(l, e.dragging_dock),
+        chip(
+            Icon::Open,
+            "Open PNG",
+            Role::Plain,
+            available.then_some(Message::Open),
+            l,
+        ),
+        chip(
+            Icon::Capture,
+            "New screenshot",
+            if e.capture_menu {
+                Role::Selected
+            } else {
+                Role::Plain
+            },
+            available.then_some(Message::ToggleCapture),
+            l,
+        ),
+        divider(l),
+        chip(
+            Icon::Select,
+            "Move selection (V)",
+            sel(Tool::Select),
+            edit.then_some(Message::Select(Tool::Select)),
+            l,
+        ),
+        chip(
+            Icon::Crop,
+            "Crop (C)",
+            sel(Tool::Crop),
+            edit.then_some(Message::Select(Tool::Crop)),
+            l,
+        ),
+        chip(
+            Icon::Redact,
+            "Redact (R)",
+            sel(Tool::Redact),
+            edit.then_some(Message::Select(Tool::Redact)),
+            l,
+        ),
+        divider(l),
+        chip(
+            Icon::Undo,
+            "Undo",
+            Role::Plain,
+            (doc.can_undo() && edit).then_some(Message::Undo),
+            l,
+        ),
+        chip(
+            Icon::Redo,
+            "Redo",
+            Role::Plain,
+            (doc.can_redo() && edit).then_some(Message::Redo),
+            l,
+        ),
+        divider(l),
+        chip(
+            Icon::Save,
+            "Save as PNG",
+            Role::Plain,
+            edit.then_some(Message::Save),
+            l,
+        ),
+        chip(
+            Icon::Copy,
+            "Copy image",
+            Role::Primary,
+            edit.then_some(Message::Copy),
+            l,
+        ),
+        chip(
+            Icon::Close,
+            "Close",
+            Role::Plain,
+            available.then_some(Message::Close),
+            l,
+        ),
+    ];
+    let strip: Element<'_, Message> = if l.horizontal {
+        Row::with_children(v)
+            .spacing(l.gap)
+            .align_y(Alignment::Center)
+            .into()
+    } else {
+        Column::with_children(v)
+            .spacing(l.gap)
+            .align_x(Alignment::Center)
+            .into()
+    };
+    opaque(
+        container(strip)
+            .padding(l.pad)
+            .width(l.r.width)
+            .height(l.r.height)
+            .id("capture-dock")
+            .style(move |t| {
+                let p = tokens(t);
+                let mut s = panel(p.surface, p.text, 22.);
+                s.border = s.border.color(p.faint.scale_alpha(0.26)).width(1);
+                s
+            }),
+    )
+    .into()
+}
+fn card_style(t: &Theme) -> container::Style {
+    let p = tokens(t);
+    let mut s = panel(p.surface, p.text, 14.);
+    s.border = s.border.color(p.faint.scale_alpha(0.26)).width(1);
+    s
+}
+pub(super) fn view(e: &Editor) -> Element<'_, Message> {
+    let size = e.size;
+    let style = |t: &Theme| {
+        let p = tokens(t);
+        panel(p.matte, p.text, 0.)
+    };
+    let mut scene = if let (Some(d), Some(h)) = (&e.doc, &e.handle) {
+        let base = Element::new(surface::Raster {
+            doc: d,
+            handle: h,
+            patch: e.patch.as_ref(),
+        });
+        let marks = Canvas::new(Marks {
+            doc: d,
+            cache: &e.cache,
+            epoch: e.epoch,
+            tool: e.tool,
+            enabled: e.editable() && !e.capture_menu && !e.dragging_dock,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill);
+        let canvas = container(stack![base, marks])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .id("capture-viewport")
+            .style(style);
+        let l = Layout::new(size, surface::selection(size, d), e.dock);
+        stack![canvas, pin(dock(e, l)).position(l.r.position())]
+    } else {
+        let title = if e.busy == Some(Busy::Opening) {
+            "Opening image…"
+        } else {
+            "Pentad Capture"
+        };
+        let center = container(
+            column![
+                icon(Icon::Capture, 34, |t| tokens(t).muted),
+                text(title).font(SEMIBOLD).size(22)
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center),
+        )
+        .center(Length::Fill)
+        .style(style);
+        let strip = container(
+            row![
+                action(
+                    Icon::Open,
+                    "Open PNG…",
+                    "Open an existing PNG",
+                    true,
+                    Role::Plain,
+                    e.busy.is_none().then_some(Message::Open),
+                    tooltip::Position::Top
+                ),
+                action(
+                    Icon::Capture,
+                    "Screenshot…",
+                    "Choose how to capture",
+                    true,
+                    Role::Selected,
+                    e.busy.is_none().then_some(Message::ToggleCapture),
+                    tooltip::Position::Top
+                )
+            ]
+            .spacing(2),
+        )
+        .padding(5)
+        .style(card_style);
+        stack![
+            center,
+            container(opaque(strip))
+                .center_x(Length::Fill)
+                .align_bottom(Length::Fill)
+                .padding(10)
+        ]
+    };
+    // Secondary surfaces exist only while requested. Nothing permanently competes with the image.
+    if matches!(e.busy, Some(Busy::Saving | Busy::Copying)) || e.notice.is_some() {
+        let s = e.notice.clone().unwrap_or_else(|| {
+            if e.busy == Some(Busy::Saving) {
+                "Saving PNG…".into()
+            } else {
+                "Copying image…".into()
+            }
+        });
+        scene = scene.push(
+            container(
+                container(text(s).size(13))
+                    .max_width((size.width - 22.).max(140.))
+                    .padding([6, 12])
+                    .style(card_style),
+            )
+            .center_x(Length::Fill)
+            .padding(8),
+        );
+    }
+    if e.pending.is_some() || e.capture_menu {
+        let card = if e.pending.is_some() {
+            e.confirmation()
+        } else {
+            e.capture_choices()
+        };
+        let w = (size.width - 24.).clamp(280., 450.);
+        let overlay = container(opaque(
+            container(card).width(w).padding(5).style(card_style),
+        ))
+        .center(Length::Fill);
+        scene = scene.push(overlay);
+    }
+    scene.width(Length::Fill).height(Length::Fill).into()
+}

@@ -1,0 +1,64 @@
+name: Capture Rust/iced experiment
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/iced-editor/**'
+      - 'src/pentad_capture/assets/**'
+      - '.github/workflows/iced-experiment.yml'
+  pull_request:
+    paths:
+      - 'native/iced-editor/**'
+      - 'src/pentad_capture/assets/**'
+      - '.github/workflows/iced-experiment.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  editor-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native GUI build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfontconfig1-dev dbus-x11 xvfb xauth xclip
+      - name: Resolve only locked dependencies
+        working-directory: native/iced-editor
+        run: |
+          rustc --version
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: GUI build and actual headless editor tests
+        working-directory: native/iced-editor
+        run: |
+          cargo test --frozen --features proof -- --test-threads=1
+          cargo build --frozen --bin pentad-capture-iced
+          ./target/debug/pentad-capture-iced --help
+      - name: Isolated portal broker test
+        working-directory: native/iced-editor
+        run: cargo test --frozen --no-default-features --features platform portal_real_private_broker -- --ignored --test-threads=1
+      - name: Clipboard transfer on private Xvfb display
+        working-directory: native/iced-editor
+        run: cargo test --frozen --no-default-features --features platform --lib clipboard_private_x11_paste -- --ignored --test-threads=1
+  portable-document:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test portable document and Cairo golden pixels only
+        working-directory: native/iced-editor
+        run: cargo test --locked --no-default-features --test document

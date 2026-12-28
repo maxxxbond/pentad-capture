@@ -1,0 +1,327 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_affinity": [
+    6
+  ],
+  "fixture_sha256": "0b8e4e0f0726456a69a461578fd6b0fd275072a7e0b22a274db10325b1c71079",
+  "rgba_sha256": "29c63ef5bd60b222b8bb1eb720e8d4be67dad71811a8c80b9d73f82345c1042b",
+  "dimensions": [
+    3840,
+    2160
+  ],
+  "output": [
+    3648,
+    2052
+  ],
+  "raw": {
+    "rust": {
+      "cold": [
+        {
+          "open_ms": 50.6827,
+          "edit_ms": 0.0014,
+          "render_png_ms": 79.5338,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 54.5794,
+          "edit_ms": 0.0013,
+          "render_png_ms": 87.2161,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 49.2408,
+          "edit_ms": 0.0011,
+          "render_png_ms": 79.4325,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 48.0183,
+          "edit_ms": 0.0013,
+          "render_png_ms": 81.8139,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 47.3403,
+          "edit_ms": 0.0013,
+          "render_png_ms": 75.3529,
+          "bytes": 121039
+        }
+      ],
+      "warm": [
+        {
+          "open_ms": 50.4089,
+          "edit_ms": 0.0011,
+          "render_png_ms": 81.7223,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 41.9169,
+          "edit_ms": 0.001,
+          "render_png_ms": 77.2407,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 54.2498,
+          "edit_ms": 0.001,
+          "render_png_ms": 81.9679,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 35.1038,
+          "edit_ms": 0.0008,
+          "render_png_ms": 83.31,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 1230.3888,
+          "edit_ms": 0.0015,
+          "render_png_ms": 78.0201,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 39.0469,
+          "edit_ms": 0.0008,
+          "render_png_ms": 77.5837,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 43.6221,
+          "edit_ms": 0.0009,
+          "render_png_ms": 74.9334,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 38.7663,
+          "edit_ms": 0.001,
+          "render_png_ms": 89.7439,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 52.3893,
+          "edit_ms": 0.0007,
+          "render_png_ms": 71.6096,
+          "bytes": 121039
+        },
+        {
+          "open_ms": 35.6397,
+          "edit_ms": 0.0009,
+          "render_png_ms": 72.5328,
+          "bytes": 121039
+        }
+      ],
+      "peak_rss_mib": [
+        33.88671875,
+        33.8984375,
+        33.89453125,
+        33.99609375,
+        33.89453125
+      ]
+    },
+    "native": {
+      "cold": [
+        {
+          "open_ms": 200.152738,
+          "edit_ms": 0.156631,
+          "render_png_ms": 100.74437,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 196.100944,
+          "edit_ms": 0.127938,
+          "render_png_ms": 140.189772,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 219.481803,
+          "edit_ms": 0.225853,
+          "render_png_ms": 96.346004,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 212.400812,
+          "edit_ms": 0.126246,
+          "render_png_ms": 80.931164,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 723.002948,
+          "edit_ms": 0.142349,
+          "render_png_ms": 113.637598,
+          "bytes": 121057
+        }
+      ],
+      "warm": [
+        {
+          "open_ms": 173.899068,
+          "edit_ms": 0.07478,
+          "render_png_ms": 94.723731,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 174.812013,
+          "edit_ms": 0.072277,
+          "render_png_ms": 93.447009,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 199.110312,
+          "edit_ms": 0.103512,
+          "render_png_ms": 108.795901,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 551.097958,
+          "edit_ms": 0.220826,
+          "render_png_ms": 237.260495,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 233.492607,
+          "edit_ms": 0.066078,
+          "render_png_ms": 94.555989,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 210.463048,
+          "edit_ms": 0.062903,
+          "render_png_ms": 845.009304,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 1251.630325,
+          "edit_ms": 0.75942,
+          "render_png_ms": 180.299243,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 294.968108,
+          "edit_ms": 0.349335,
+          "render_png_ms": 140.326683,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 270.446301,
+          "edit_ms": 0.250549,
+          "render_png_ms": 101.749856,
+          "bytes": 121057
+        },
+        {
+          "open_ms": 205.568668,
+          "edit_ms": 0.070755,
+          "render_png_ms": 91.048849,
+          "bytes": 121057
+        }
+      ],
+      "peak_rss_mib": [
+        85.625,
+        85.78515625,
+        85.63671875,
+        85.80859375,
+        85.62890625
+      ]
+    },
+    "cairo": {
+      "cold": [
+        {
+          "open_ms": 203.689333,
+          "edit_ms": 0.157021,
+          "render_png_ms": 320.279617,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 209.39091,
+          "edit_ms": 0.1427,
+          "render_png_ms": 333.024495,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 282.466501,
+          "edit_ms": 0.137262,
+          "render_png_ms": 1577.985747,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 849.184781,
+          "edit_ms": 2.955288,
+          "render_png_ms": 339.597119,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 243.193326,
+          "edit_ms": 0.129671,
+          "render_png_ms": 936.37481,
+          "bytes": 123344
+        }
+      ],
+      "warm": [
+        {
+          "open_ms": 448.548462,
+          "edit_ms": 3.437039,
+          "render_png_ms": 609.6844,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 184.422244,
+          "edit_ms": 0.063633,
+          "render_png_ms": 332.424355,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 217.401907,
+          "edit_ms": 0.310788,
+          "render_png_ms": 347.729223,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 183.48342,
+          "edit_ms": 0.081871,
+          "render_png_ms": 660.386519,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 377.385601,
+          "edit_ms": 0.064775,
+          "render_png_ms": 253.153228,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 191.897566,
+          "edit_ms": 0.065707,
+          "render_png_ms": 269.025522,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 190.391574,
+          "edit_ms": 0.065917,
+          "render_png_ms": 303.988915,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 197.594365,
+          "edit_ms": 0.0742,
+          "render_png_ms": 370.311348,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 230.30984,
+          "edit_ms": 0.066428,
+          "render_png_ms": 242.276223,
+          "bytes": 123344
+        },
+        {
+          "open_ms": 206.53669,
+          "edit_ms": 0.063203,
+          "render_png_ms": 247.305275,
+          "bytes": 123344
+        }
+      ],
+      "peak_rss_mib": [
+        85.19140625,
+        85.1953125,
+        85.1953125,
+        85.1875,
+        85.19140625
+      ]
+    }
+  }
+}

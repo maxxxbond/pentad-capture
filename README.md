@@ -132,6 +132,13 @@ captures and private edited OCR copies are discarded when no longer needed.
 Only local regular PNG files are accepted; symlinks are rejected. Recording,
 scrolling capture and replay belong to a future phase of the standalone product.
 
+## Experimental Rust/iced editor
+
+A separate, opt-in proof of the capture → crop / solid redact → copy / save workflow
+is being evaluated against the Qt/Cairo reference. See [Rust/iced experiment](docs/RUST-ICED.md)
+for build instructions, supported operations and the platform validation gate. The
+existing packaged editor is unchanged.
+
 ## Help test it
 
 Please report the distro, version, desktop/compositor, display count/scaling,

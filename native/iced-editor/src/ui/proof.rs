@@ -1,0 +1,798 @@
+//! Native-view qualification. No window server, clipboard, dialog, or screenshot
+//! service is contacted. The only image used by ordinary tests is a synthetic
+//! fixture (the same geometric sample as the existing Qt editor screenshots).
+//!
+//! Like iced_test's Simulator, this builds a real UserInterface, operates on its
+//! real widget tree, and sends pointer events to it. We use its public low-level
+//! APIs because Simulator::snapshot fixes the scale at 2 and hides the RGBA bytes.
+use super::{Editor, Message, Tool, appearance};
+use crate::document::{Document, PixelRect};
+use iced::{Event, Pixels, Point, Rectangle, Renderer, Size, Theme, event, mouse, window};
+use iced_test::core::{
+    clipboard,
+    renderer::{Headless, Style},
+    theme::Base,
+    widget::{self, Operation},
+};
+use iced_test::{Selector, futures::futures::executor::block_on, runtime::UserInterface, selector};
+use std::{borrow::Cow, fs, hint::black_box, path::PathBuf, sync::Arc, time::Instant};
+
+const SAMPLE: &[u8] = include_bytes!("../../tests/ui_fixtures/neutral.png");
+const ACTIONS: [&str; 10] = [
+    "open", "capture", "select", "crop", "redact", "undo", "redo", "save", "copy", "close",
+];
+
+/// The fitted image in logical window coordinates, independently of Canvas::Program.
+fn picture(v: Rectangle, crop: PixelRect) -> Rectangle {
+    let k = (v.width as f64 / crop.width as f64).min(v.height as f64 / crop.height as f64);
+    let w = (k * crop.width as f64) as f32;
+    let h = (k * crop.height as f64) as f32;
+    Rectangle {
+        x: v.center_x() - w / 2.,
+        y: v.center_y() - h / 2.,
+        width: w,
+        height: h,
+    }
+}
+fn original_rect(d: &Document) -> PixelRect {
+    let (width, height) = d.original_size();
+    PixelRect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }
+}
+fn selection_box(fit: Rectangle, image: PixelRect, crop: PixelRect) -> Rectangle {
+    let a = project(fit, image, crop.x as f32, crop.y as f32);
+    let b = project(
+        fit,
+        image,
+        (crop.x + crop.width) as f32,
+        (crop.y + crop.height) as f32,
+    );
+    Rectangle::new(a, Size::new(b.x - a.x, b.y - a.y))
+}
+fn project(bounds: Rectangle, crop: PixelRect, x: f32, y: f32) -> Point {
+    Point::new(
+        bounds.x + bounds.width * (x - crop.x as f32) / crop.width as f32,
+        bounds.y + bounds.height * (y - crop.y as f32) / crop.height as f32,
+    )
+}
+fn editor_with_sample(width: f32, height: f32) -> Editor {
+    let mut e = Editor::new();
+    let _ = e.update(Message::Resize(Size::new(width, height)));
+    e.install(
+        Document::from_png_bytes(SAMPLE).unwrap(),
+        "Sample.png".into(),
+    );
+    click(&mut e, "crop");
+    e
+}
+struct Screen<'a> {
+    tree: UserInterface<'a, Message, Theme, Renderer>,
+    renderer: Renderer,
+    cursor: mouse::Cursor,
+    messages: Vec<Message>,
+    size: Size,
+}
+impl<'a> Screen<'a> {
+    fn new(e: &'a Editor) -> Self {
+        iced_test::renderer::graphics::text::font_system()
+            .write()
+            .unwrap()
+            .load_font(Cow::Borrowed(appearance::GEIST));
+        let mut renderer = block_on(<Renderer as Headless>::new(
+            appearance::FAMILY,
+            Pixels(16.),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let tree = UserInterface::build(e.view(), e.size, Default::default(), &mut renderer);
+        Self {
+            tree,
+            renderer,
+            size: e.size,
+            messages: Vec::new(),
+            cursor: mouse::Cursor::Unavailable,
+        }
+    }
+    fn finish(
+        self,
+    ) -> (
+        iced_test::runtime::user_interface::Cache,
+        Renderer,
+        Vec<Message>,
+    ) {
+        (self.tree.into_cache(), self.renderer, self.messages)
+    }
+    fn reused(
+        e: &'a Editor,
+        cache: iced_test::runtime::user_interface::Cache,
+        mut renderer: Renderer,
+    ) -> Self {
+        let tree = UserInterface::build(e.view(), e.size, cache, &mut renderer);
+        Self {
+            tree,
+            renderer,
+            messages: Vec::new(),
+            cursor: mouse::Cursor::Unavailable,
+            size: e.size,
+        }
+    }
+    fn bounds(&mut self, id: String) -> Rectangle {
+        let mut op = selector::id(widget::Id::from(id.clone())).find();
+        self.tree
+            .operate(&self.renderer, &mut widget::operation::black_box(&mut op));
+        let widget::operation::Outcome::Some(Some(target)) = op.finish() else {
+            panic!("missing {id}")
+        };
+        let visible = target.visible_bounds().expect("target visible");
+        let actual = target.bounds();
+        assert!(
+            [
+                visible.x - actual.x,
+                visible.y - actual.y,
+                visible.width - actual.width,
+                visible.height - actual.height
+            ]
+            .into_iter()
+            .all(|d| d.abs() < 0.02),
+            "{id} clipped: visible {visible:?}, full {actual:?}"
+        );
+        visible
+    }
+    fn viewport(&mut self) -> Rectangle {
+        self.bounds("capture-viewport".into())
+    }
+    fn action(&mut self, id: &str) -> Rectangle {
+        self.bounds(format!("capture-action-{id}"))
+    }
+    fn send(&mut self, e: Event) -> event::Status {
+        let (_, status) = self.tree.update(
+            &[e],
+            self.cursor,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut self.messages,
+        );
+        status[0]
+    }
+    fn point(&mut self, p: Point) -> event::Status {
+        self.cursor = mouse::Cursor::Available(p);
+        self.send(Event::Mouse(mouse::Event::CursorMoved { position: p }))
+    }
+    fn press(&mut self) -> event::Status {
+        self.send(Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        )))
+    }
+    fn release(&mut self) -> event::Status {
+        self.send(Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        )))
+    }
+    fn click(&mut self, id: &str) {
+        let p = self.action(id).center();
+        self.point(p);
+        self.press();
+        self.release();
+    }
+    fn frame(&mut self, theme: &Theme, scale: f32) -> window::Screenshot {
+        self.send(Event::Window(window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )));
+        let base = theme.base();
+        self.tree.draw(
+            &mut self.renderer,
+            theme,
+            &Style {
+                text_color: base.text_color,
+            },
+            self.cursor,
+        );
+        let physical = Size::new(
+            (self.size.width * scale).round() as u32,
+            (self.size.height * scale).round() as u32,
+        );
+        let rgba = self
+            .renderer
+            .screenshot(physical, scale, base.background_color);
+        assert_eq!(rgba.len(), (physical.width * physical.height * 4) as usize);
+        window::Screenshot::new(rgba, physical, scale)
+    }
+}
+fn sample(f: &window::Screenshot, p: Point) -> [u8; 4] {
+    let x = (p.x * f.scale_factor).floor() as u32;
+    let y = (p.y * f.scale_factor).floor() as u32;
+    assert!(x < f.size.width && y < f.size.height);
+    let i = (4 * (y * f.size.width + x)) as usize;
+    f.rgba[i..i + 4].try_into().unwrap()
+}
+fn near(a: [u8; 4], b: [u8; 4]) -> bool {
+    a.into_iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3)
+}
+fn source_pixel(d: &Document, x: u32, y: u32) -> [u8; 4] {
+    let i = 4 * (y * d.original_size().0 + x) as usize;
+    d.original_rgba()[i..i + 4].try_into().unwrap()
+}
+fn apply(e: &mut Editor, ms: Vec<Message>) {
+    assert_eq!(
+        ms.len(),
+        1,
+        "one user gesture must emit exactly one command: {ms:?}"
+    );
+    let m = ms.into_iter().next().unwrap();
+    // Never poll an async platform task as a side effect of a proof.
+    assert!(matches!(
+        m,
+        Message::Apply(..)
+            | Message::ResizeFrame(..)
+            | Message::Select(_)
+            | Message::Undo
+            | Message::Redo
+    ));
+    let _ = e.update(m);
+}
+fn click(e: &mut Editor, id: &str) {
+    let mut frame = Screen::new(e);
+    frame.click(id);
+    let ms = std::mem::take(&mut frame.messages);
+    drop(frame);
+    apply(e, ms);
+}
+fn drag(e: &mut Editor, start: (f32, f32), end: (f32, f32), interest: Option<(&Theme, f32, &str)>) {
+    let c = original_rect(e.doc.as_ref().unwrap());
+    let mut screen = Screen::new(e);
+    let fit = picture(screen.viewport(), c);
+    let from = project(fit, c, start.0, start.1);
+    let to = project(fit, c, end.0, end.1);
+    screen.point(from);
+    assert_eq!(screen.press(), event::Status::Captured);
+    assert_eq!(screen.point(to), event::Status::Captured);
+    assert!(
+        screen.messages.is_empty(),
+        "dragging should not commit an edit on every move"
+    );
+    if let Some((theme, scale, name)) = interest {
+        let f = screen.frame(theme, scale);
+        write_if_requested(&f, name);
+    }
+    assert_eq!(screen.release(), event::Status::Captured);
+    let ms = std::mem::take(&mut screen.messages);
+    drop(screen);
+    apply(e, ms);
+}
+fn write_if_requested(s: &window::Screenshot, name: &str) {
+    let Some(dir) = std::env::var_os("PENTAD_CAPTURE_PROOF_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.png"));
+    let mut png = png::Encoder::new(
+        std::io::BufWriter::new(fs::File::create(path).unwrap()),
+        s.size.width,
+        s.size.height,
+    );
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    let mut out = png.write_header().unwrap();
+    out.write_image_data(&s.rgba).unwrap();
+    out.finish().unwrap();
+}
+
+#[test]
+fn editor_renders_in_both_themes_at_four_widths_no_clipped_controls() {
+    for (width, height) in [(1080, 740), (620, 480), (380, 480), (320, 360)] {
+        let mut e = editor_with_sample(width as f32, height as f32);
+        drag(&mut e, (180.25, 100.25), (1050.75, 590.75), None);
+        click(&mut e, "redact");
+        assert_eq!(e.tool, Tool::Redact);
+        drag(&mut e, (643.25, 386.25), (764.75, 537.75), None);
+        click(&mut e, "select"); // render the actual handles of the active region
+        for (name, theme) in [("dark", Theme::Dark), ("light", Theme::Light)] {
+            let mut view = Screen::new(&e);
+            let dock = view.bounds("capture-dock".into());
+            let mut hits = Vec::new();
+            for action in ACTIONS {
+                let b = view.action(action);
+                assert!(
+                    b.width >= 24. && b.height >= 24.,
+                    "{action}: unusable target {b:?}"
+                );
+                assert!(
+                    b.x >= 0.
+                        && b.y >= 0.
+                        && b.x + b.width <= width as f32 + 0.01
+                        && b.y + b.height <= height as f32 + 0.01,
+                    "{action} outside {width}x{height}: {b:?}"
+                );
+                assert!(
+                    dock.contains(b.center()),
+                    "{action} not in attached dock: {b:?}, dock {dock:?}"
+                );
+                for (other, q) in &hits {
+                    assert!(
+                        b.intersection(q).is_none(),
+                        "{action} overlaps {other} at {width} px"
+                    );
+                }
+                hits.push((action, b));
+            }
+            let d = e.doc.as_ref().unwrap();
+            let c = original_rect(d);
+            let v = view.viewport();
+            let fit = picture(v, c);
+            let region = selection_box(fit, c, d.crop_bounds());
+            // This middle-of-frame selection leaves room below in every sample.
+            let gap = dock.y - (region.y + region.height);
+            assert!(
+                (1.0..=18.0).contains(&gap),
+                "toolbar not docked just below crop at {width}px: gap={gap}, crop {region:?}, dock {dock:?}"
+            );
+            assert!(
+                fit.height > 100. && fit.width > 200.,
+                "canvas collapsed at {width}"
+            );
+            let f = view.frame(&theme, 1.);
+            assert_eq!(f.size, Size::new(width, height));
+            // Non-selected ORIGINAL content is intentionally visible but dimmed in
+            // the Shell editor; the selected image must retain its source colors.
+            let p = project(fit, c, 1100., 110.);
+            let context = sample(&f, p);
+            let original = source_pixel(d, 1100, 110);
+            assert!(
+                u16::from(context[0]) + 8 < u16::from(original[0]),
+                "no dimmed crop context at {width}/{name}: {context:?}"
+            );
+            let red = sample(&f, project(fit, c, 704., 450.));
+            assert!(
+                near(red, [17, 17, 17, 255]),
+                "redaction missing in {name}/{width}: {red:?}"
+            );
+            for (x, y) in [(300, 370), (205, 155), (940, 450), (1010, 560)] {
+                let got = sample(&f, project(fit, c, x as f32, y as f32));
+                let want = source_pixel(d, x, y);
+                assert!(
+                    near(got, want),
+                    "{name}/{width}: ({x},{y}) in preview {got:?}, original {want:?}"
+                );
+            }
+            write_if_requested(&f, &format!("capture-iced-{name}-{width}"));
+        }
+    }
+}
+
+/// An inactive control still occupies toolbar space: pressing it must never start
+/// a selection on the image underneath, even if the pointer leaves the toolbar.
+#[test]
+fn disabled_dock_control_does_not_start_a_canvas_gesture() {
+    let e = editor_with_sample(620., 382.);
+    assert!(!e.doc.as_ref().unwrap().can_undo());
+    let mut view = Screen::new(&e);
+    let b = view.action("undo");
+    let source = original_rect(e.doc.as_ref().unwrap());
+    let fitted = picture(view.viewport(), source);
+    assert!(
+        fitted.contains(b.center()),
+        "test requires an over-image dock"
+    );
+    view.point(b.center());
+    view.press();
+    view.point(fitted.center());
+    view.release();
+    assert!(
+        view.messages.is_empty(),
+        "disabled tool clicked through to image: {:?}",
+        view.messages
+    );
+}
+#[test]
+fn moving_and_resizing_selection_repositions_its_toolbar_and_can_be_undone() {
+    let mut e = editor_with_sample(1080., 740.);
+    drag(&mut e, (210.25, 120.25), (699.75, 489.75), None);
+    let initial = e.doc.as_ref().unwrap().crop_bounds();
+    let dock = |e: &Editor| Screen::new(e).bounds("capture-dock".into());
+    let first = dock(&e);
+    click(&mut e, "select");
+    drag(&mut e, (415.25, 260.25), (555.25, 315.25), None);
+    let translated = PixelRect {
+        x: initial.x + 140,
+        y: initial.y + 55,
+        ..initial
+    };
+    assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), translated);
+    let moved = dock(&e);
+    assert!(
+        (moved.y - first.y - 49.5).abs() < 2.,
+        "dock did not follow translated region: {first:?}, {moved:?}"
+    );
+    // Resize via the actual right-edge handle, not a second selection created by the crop tool.
+    let right = (translated.x + translated.width) as f32;
+    let mid = translated.y as f32 + translated.height as f32 / 2.;
+    drag(&mut e, (right, mid), (right + 71.5, mid + 4.), None);
+    let resized = e.doc.as_ref().unwrap().crop_bounds();
+    assert_eq!(
+        (resized.x, resized.y, resized.height),
+        (translated.x, translated.y, translated.height)
+    );
+    assert_eq!(resized.width, translated.width + 72);
+    click(&mut e, "undo");
+    assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), translated);
+    click(&mut e, "undo");
+    assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), initial);
+}
+/// Replay the actual MouseArea press and native subscription callback. Reuse the
+/// widget tree and renderer across each Elm update, as the real window loop does.
+#[test]
+fn grip_relocates_dock_to_all_four_edges_without_editing_image() {
+    let mut e = editor_with_sample(1080., 740.);
+    drag(&mut e, (240.25, 145.25), (930.75, 570.75), None);
+    let crop = e.doc.as_ref().unwrap().crop_bounds();
+    let mut saved = None;
+    let win = window::Id::unique();
+    for edge in ["left", "top", "right", "bottom"] {
+        let mut v = Screen::new(&e);
+        let source = original_rect(e.doc.as_ref().unwrap());
+        let area = selection_box(picture(v.viewport(), source), source, crop);
+        let a = v.bounds("capture-dock-grip".into()).center();
+        drop(v);
+        let b = match edge {
+            "left" => Point::new(area.x - 20., area.center_y()),
+            "right" => Point::new(area.x + area.width + 20., area.center_y()),
+            "top" => Point::new(area.center_x(), area.y - 20.),
+            _ => Point::new(area.center_x(), area.y + area.height + 20.),
+        };
+        for (pt, event) in [
+            (a, mouse::Event::ButtonPressed(mouse::Button::Left)),
+            (b, mouse::Event::CursorMoved { position: b }),
+            (b, mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ] {
+            let hooked = e.dragging_dock;
+            let mut view = if let Some((cache, renderer)) = saved.take() {
+                Screen::reused(&e, cache, renderer)
+            } else {
+                Screen::new(&e)
+            };
+            view.cursor = mouse::Cursor::Available(pt);
+            let event = Event::Mouse(event);
+            let status = view.send(event.clone());
+            let (cache, r, mut messages) = view.finish();
+            saved = Some((cache, r));
+            let sub = if hooked {
+                super::routed_event(event, status, win)
+            } else {
+                super::core_event(event, status, win)
+            };
+            messages.extend(sub);
+            for m in messages {
+                assert!(
+                    matches!(
+                        m,
+                        Message::GrabDock | Message::DockPointer(_) | Message::ReleaseDock
+                    ),
+                    "grip emitted unrelated edit: {m:?}"
+                );
+                let _ = e.update(m);
+            }
+        }
+        assert!(!e.dragging_dock);
+        assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), crop);
+        let mut v = Screen::new(&e);
+        let dock = v.bounds("capture-dock".into());
+        let gap = match edge {
+            "left" => area.x - dock.x - dock.width,
+            "right" => dock.x - area.x - area.width,
+            "top" => area.y - dock.y - dock.height,
+            _ => dock.y - area.y - area.height,
+        };
+        assert!(
+            (gap - 10.).abs() < 1.,
+            "{edge} gap={gap}, bounds {dock:?}, selection {area:?}"
+        );
+        assert_eq!(
+            dock.width > dock.height,
+            matches!(edge, "top" | "bottom"),
+            "{edge} tool orientation"
+        );
+        for name in ACTIONS {
+            let hit = v.action(name);
+            assert!(dock.contains(hit.center()));
+        }
+        if edge == "right" {
+            let f = v.frame(&Theme::Dark, 1.);
+            write_if_requested(&f, "capture-iced-right-dock");
+        }
+    }
+}
+
+#[test]
+fn real_crop_redact_undo_redo_and_copy_dispatch_are_source_pixel_correct() {
+    for (w, h, scale) in [(1080., 740., 1.), (620., 480., 1.25), (380., 480., 1.5)] {
+        let mut e = editor_with_sample(w, h);
+        let original = e.doc.as_ref().unwrap().original_rgba();
+        // Non-integer source coordinates avoid ambiguous boundary snapping; backwards
+        // and forwards gestures deliberately cover the same integer output pixels.
+        let crop = PixelRect {
+            x: 100,
+            y: 56,
+            width: 901,
+            height: 595,
+        };
+        drag(
+            &mut e,
+            (1000.75, 650.75),
+            (100.25, 56.25),
+            (w == 1080.).then_some((&Theme::Dark, scale, "capture-iced-crop-gesture")),
+        );
+        assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), crop);
+        click(&mut e, "redact");
+        drag(&mut e, (625.25, 378.25), (772.75, 552.75), None);
+        let masks: Vec<_> = e.doc.as_ref().unwrap().redactions().collect();
+        assert_eq!(
+            masks,
+            [PixelRect {
+                x: 625,
+                y: 378,
+                width: 148,
+                height: 175
+            }]
+        );
+        let d = e.doc.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&original, &d.original_rgba()));
+        let mut view = Screen::new(&e);
+        let v = view.viewport();
+        let image = original_rect(d);
+        let fit = picture(v, image);
+        let frame = view.frame(&Theme::Dark, scale);
+        write_if_requested(&frame, &format!("capture-iced-cropped-{}", w as u32));
+        for (x, y) in [(180, 120), (310, 370), (940, 470), (985, 610), (705, 450)] {
+            let rgb = sample(&frame, project(fit, image, x as f32, y as f32));
+            let expected = if (x, y) == (705, 450) {
+                [17, 17, 17, 255]
+            } else {
+                source_pixel(d, x, y)
+            };
+            assert!(
+                near(rgb, expected),
+                "cropped preview {scale}× at {x},{y}: {rgb:?} vs {expected:?}"
+            );
+        }
+        let p = project(fit, image, 1150., 130.);
+        let dimmed = sample(&frame, p);
+        let normal = source_pixel(d, 1150, 130);
+        assert!(
+            u16::from(dimmed[0]) + 8 < u16::from(normal[0]),
+            "excluded source should be dimmed on the editing stage, got {dimmed:?}, source {normal:?}"
+        );
+        let painted = d.render_rgba().unwrap();
+        assert_eq!((painted.0, painted.1), (901, 595));
+        for (x, y) in [(624, 378), (625, 378), (772, 552), (773, 552), (625, 553)] {
+            let off = 4 * ((y - crop.y) * crop.width + (x - crop.x)) as usize;
+            let expected = if (625..773).contains(&x) && (378..553).contains(&y) {
+                [17, 17, 17, 255]
+            } else {
+                source_pixel(d, x, y)
+            };
+            assert_eq!(
+                painted.2[off..off + 4],
+                expected,
+                "export edge ({x},{y}) at {scale}×"
+            );
+        }
+        let decoded = Document::from_png_bytes(&d.encode_png().unwrap()).unwrap();
+        assert_eq!(decoded.original_rgba().as_slice(), painted.2.as_slice());
+        drop(view);
+        click(&mut e, "undo");
+        assert_eq!(e.doc.as_ref().unwrap().redactions().count(), 0);
+        assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), crop);
+        click(&mut e, "redo");
+        assert_eq!(
+            e.doc.as_ref().unwrap().redactions().collect::<Vec<_>>(),
+            masks
+        );
+        click(&mut e, "undo");
+        click(&mut e, "undo");
+        assert_eq!(e.doc.as_ref().unwrap().crop_bounds().width, 1200);
+        click(&mut e, "redo");
+        click(&mut e, "redo");
+        let mut screen = Screen::new(&e);
+        screen.click("copy");
+        assert!(matches!(screen.messages.as_slice(), [Message::Copy]));
+        let m = screen.messages.pop().unwrap();
+        drop(screen);
+        // Verifies the actual button/busy state; ownership of a desktop clipboard is a separate integration test.
+        let pending_copy = e.update(m);
+        assert_eq!(e.busy, Some(super::Busy::Copying));
+        drop(pending_copy);
+    }
+}
+
+/// A one-color crop on a contrasting sentinel detects sampling outside the source
+/// rectangle inside the active selection, while allowing intentional dimmed context
+/// outside. The tiny raster is displayed at a high zoom (one texel fills many screen pixels).
+#[test]
+fn zoomed_crop_never_displays_excluded_sentinel_pixels() {
+    for dpi in [1.0, 1.25, 1.5] {
+        let mut pixels = [255u8, 0, 255, 255].repeat(8 * 4);
+        for y in 1..3 {
+            for x in 3..5 {
+                let i = 4 * (8 * y + x);
+                pixels[i..i + 4].copy_from_slice(&[0, 255, 60, 255]);
+            }
+        }
+        let mut e = Editor::new();
+        let _ = e.update(Message::Resize(Size::new(380., 480.)));
+        e.install(
+            Document::from_rgba(8, 4, pixels).unwrap(),
+            "Sentinel.png".into(),
+        );
+        click(&mut e, "crop");
+        drag(&mut e, (3.125, 1.125), (4.875, 2.875), None);
+        assert_eq!(
+            e.doc.as_ref().unwrap().crop_bounds(),
+            PixelRect {
+                x: 3,
+                y: 1,
+                width: 2,
+                height: 2
+            }
+        );
+        let mut screen = Screen::new(&e);
+        let full = original_rect(e.doc.as_ref().unwrap());
+        let fit = picture(screen.viewport(), full);
+        let area = selection_box(fit, full, e.doc.as_ref().unwrap().crop_bounds());
+        let f = screen.frame(&Theme::Dark, dpi);
+        let mut scanned = 0;
+        let edge = 4.; // do not sample the deliberate one-pixel frame/three-pixel handles
+        for y in (((area.y + edge) * dpi).ceil() as u32)
+            ..(((area.y + area.height - edge) * dpi).floor() as u32)
+        {
+            for x in (((area.x + edge) * dpi).ceil() as u32)
+                ..(((area.x + area.width - edge) * dpi).floor() as u32)
+            {
+                let idx = ((y * f.size.width + x) * 4) as usize;
+                let pixel: &[u8] = &f.rgba[idx..idx + 4];
+                if pixel != [0, 255, 60, 255] {
+                    write_if_requested(&f, &format!("sentinel-leak-{dpi}"));
+                }
+                assert!(
+                    !(pixel[0] > 160 && pixel[1] < 90 && pixel[2] > 160),
+                    "excluded magenta painted inside crop at ({x},{y}), {dpi}×"
+                );
+                assert_eq!(
+                    pixel,
+                    [0, 255, 60, 255],
+                    "solid green texel shows a seam inside crop at ({x},{y}), {dpi}×"
+                );
+                scanned += 1;
+            }
+        }
+        assert!(scanned > 1000);
+        let outside = sample(&f, project(fit, full, 0.5, 0.5));
+        assert!(
+            outside[0] > 35 && outside[0] < 247 && outside[1] < 40,
+            "outside sentinel should show dimmed context, {outside:?} at {dpi}×"
+        );
+    }
+}
+/// Winit converts native physical pointer coordinates to logical positions exactly
+/// once. Send those same logical values to the real widget, not idealized image-space
+/// coordinates, then check the source pixels against an independent inverse transform.
+#[test]
+fn integer_physical_pointer_positions_at_fractional_scale() {
+    for dpi in [1.25f32, 1.5] {
+        let mut e = editor_with_sample(620., 480.);
+        click(&mut e, "redact");
+        let doc = e.doc.as_ref().unwrap();
+        let crop = doc.crop_bounds();
+        let mut view = Screen::new(&e);
+        let fit = picture(view.viewport(), crop);
+        let phy = |p: Point| Point::new((p.x * dpi).round(), (p.y * dpi).round());
+        let logical = |p: Point| Point::new(p.x / dpi, p.y / dpi);
+        let a = phy(project(fit, crop, 246.3, 188.4));
+        let b = phy(project(fit, crop, 913.8, 604.2));
+        let x1 = ((f64::from(a.x) / f64::from(dpi) - f64::from(fit.x)) * 1200.
+            / f64::from(fit.width))
+        .floor() as u32;
+        let y1 = ((f64::from(a.y) / f64::from(dpi) - f64::from(fit.y)) * 740.
+            / f64::from(fit.height))
+        .floor() as u32;
+        let x2 = ((f64::from(b.x) / f64::from(dpi) - f64::from(fit.x)) * 1200.
+            / f64::from(fit.width))
+        .ceil() as u32;
+        let y2 = ((f64::from(b.y) / f64::from(dpi) - f64::from(fit.y)) * 740.
+            / f64::from(fit.height))
+        .ceil() as u32;
+        view.point(logical(b));
+        assert_eq!(view.press(), event::Status::Captured);
+        view.point(logical(a));
+        assert_eq!(view.release(), event::Status::Captured);
+        let messages = std::mem::take(&mut view.messages);
+        drop(view);
+        apply(&mut e, messages);
+        let got: Vec<_> = e.doc.as_ref().unwrap().redactions().collect();
+        assert_eq!(
+            got,
+            [PixelRect {
+                x: x1,
+                y: y1,
+                width: x2 - x1,
+                height: y2 - y1
+            }],
+            "native pointer at {dpi}×"
+        );
+    }
+}
+#[test]
+#[ignore = "opt-in: PENTAD_CAPTURE_BENCH_SCENE must point to the documented synthetic 4K scene"]
+fn headless_4k_trace() {
+    let path = PathBuf::from(
+        std::env::var_os("PENTAD_CAPTURE_BENCH_SCENE").expect("path to the synthetic desktop.png"),
+    );
+    let start = Instant::now();
+    let mut e = Editor::new();
+    let _ = e.update(Message::Resize(Size::new(1080., 740.)));
+    let doc = Document::open_png(&path).unwrap();
+    assert_eq!(doc.original_size(), (3840, 2160));
+    e.install(doc, "Synthetic.png".into());
+    let mut view = Screen::new(&e);
+    let theme = Theme::Dark;
+    black_box(view.frame(&theme, 1.));
+    let first_ms = start.elapsed().as_secs_f64() * 1000.;
+    println!("PENTAD_READY");
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    // Select the real toolbar control and keep the same renderer/cache across the
+    // resulting production update, as the normal window event loop does.
+    view.click("crop");
+    let (cache, renderer, messages) = view.finish();
+    apply(&mut e, messages);
+    let mut view = Screen::reused(&e, cache, renderer);
+    let c = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), c);
+    black_box(view.frame(&theme, 1.)); // warm the displayed picture
+    view.point(project(fit, c, 600.25, 420.25));
+    assert_eq!(view.press(), event::Status::Captured);
+    let mut dispatch = Vec::new();
+    let mut completed = Vec::new();
+    for i in 0..30 {
+        let location = project(
+            fit,
+            c,
+            2200.25 + (i % 5) as f32 * 24.,
+            1320.25 + (i % 7) as f32 * 14.,
+        );
+        let t = Instant::now();
+        assert_eq!(view.point(location), event::Status::Captured);
+        dispatch.push(t.elapsed().as_secs_f64() * 1000.);
+        black_box(view.frame(&theme, 1.));
+        completed.push(t.elapsed().as_secs_f64() * 1000.);
+        assert!(view.messages.is_empty());
+    }
+    assert_eq!(view.release(), event::Status::Captured);
+    let ms = std::mem::take(&mut view.messages);
+    drop(view);
+    apply(&mut e, ms);
+    assert!(e.doc.as_ref().unwrap().crop_bounds().width < 3840);
+    dispatch.sort_by(f64::total_cmp);
+    completed.sort_by(f64::total_cmp);
+    let peak = fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+        s.lines()
+            .find(|l| l.starts_with("VmHWM:"))
+            .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+    });
+    // p50 = midpoint of the two central samples; p95 = nearest rank 29 of 30.
+    println!(
+        "iced4k mode={} viewport=1080x740@1 scene=3840x2160 moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={:.4} dispatch_p95_ms={:.4} move_to_rgba_p50_ms={:.3} move_to_rgba_p95_ms={:.3} process_peak_kib={peak:?}",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        (dispatch[14] + dispatch[15]) / 2.,
+        dispatch[28],
+        (completed[14] + completed[15]) / 2.,
+        completed[28]
+    );
+}
