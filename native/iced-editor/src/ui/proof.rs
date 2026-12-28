@@ -6,7 +6,10 @@
 //! real widget tree, and sends pointer events to it. We use its public low-level
 //! APIs because Simulator::snapshot fixes the scale at 2 and hides the RGBA bytes.
 use super::{Editor, Message, Tool, appearance};
-use crate::document::{Document, PixelRect};
+use crate::{
+    annotation::{AnnotationKind, Cap, Geometry, LayerId},
+    document::{Document, PixelRect},
+};
 use iced::{
     Event, Pixels, Point, Rectangle, Renderer, Size, Theme, event, keyboard, mouse, window,
 };
@@ -20,8 +23,32 @@ use iced_test::{Selector, futures::futures::executor::block_on, runtime::UserInt
 use std::{borrow::Cow, fs, hint::black_box, path::PathBuf, sync::Arc, time::Instant};
 
 const SAMPLE: &[u8] = include_bytes!("../../tests/ui_fixtures/neutral.png");
-const ACTIONS: [&str; 10] = [
-    "open", "capture", "select", "crop", "redact", "undo", "redo", "save", "copy", "close",
+const FULL_ACTIONS: &[&str] = &[
+    "open",
+    "capture",
+    "more",
+    "select",
+    "crop",
+    "brush",
+    "highlight",
+    "line",
+    "arrow",
+    "rectangle",
+    "ellipse",
+    "text",
+    "step",
+    "redact",
+    "blur",
+    "spotlight",
+    "layers",
+    "undo",
+    "redo",
+    "save",
+    "copy",
+    "close",
+];
+const COMPACT_ACTIONS: &[&str] = &[
+    "select", "crop", "redact", "more", "layers", "undo", "redo", "save", "copy", "close",
 ];
 
 /// The fitted image in logical window coordinates, independently of Canvas::Program.
@@ -125,12 +152,12 @@ impl<'a> Screen<'a> {
             size: e.size,
         }
     }
-    fn bounds(&mut self, id: String) -> Rectangle {
+    fn maybe_bounds(&mut self, id: String) -> Option<Rectangle> {
         let mut op = selector::id(widget::Id::from(id.clone())).find();
         self.tree
             .operate(&self.renderer, &mut widget::operation::black_box(&mut op));
         let widget::operation::Outcome::Some(Some(target)) = op.finish() else {
-            panic!("missing {id}")
+            return None;
         };
         let visible = target.visible_bounds().expect("target visible");
         let actual = target.bounds();
@@ -144,6 +171,30 @@ impl<'a> Screen<'a> {
             .into_iter()
             .all(|d| d.abs() < 0.02),
             "{id} clipped: visible {visible:?}, full {actual:?}"
+        );
+        Some(visible)
+    }
+    fn bounds(&mut self, id: String) -> Rectangle {
+        self.maybe_bounds(id.clone())
+            .unwrap_or_else(|| panic!("missing {id}"))
+    }
+    /// Scrolled children have a translated screen position even when entirely
+    /// visible. Width/height must still match; a translation is not clipping.
+    fn scrolled_bounds(&mut self, id: String) -> Rectangle {
+        let mut op = selector::id(widget::Id::from(id.clone())).find();
+        self.tree
+            .operate(&self.renderer, &mut widget::operation::black_box(&mut op));
+        let widget::operation::Outcome::Some(Some(target)) = op.finish() else {
+            panic!("missing {id}");
+        };
+        let actual = target.bounds();
+        let visible = target
+            .visible_bounds()
+            .expect("target visible after scrolling");
+        assert!(
+            (actual.width - visible.width).abs() < 0.02
+                && (actual.height - visible.height).abs() < 0.02,
+            "scrolled {id} clipped: visible {visible:?}, full {actual:?}"
         );
         visible
     }
@@ -185,6 +236,13 @@ impl<'a> Screen<'a> {
     }
     fn click(&mut self, id: &str) {
         let p = self.action(id).center();
+        self.click_at(p);
+    }
+    fn click_control(&mut self, id: &str) {
+        let p = self.bounds(id.to_owned()).center();
+        self.click_at(p);
+    }
+    fn click_at(&mut self, p: Point) {
         self.point(p);
         self.press();
         self.release();
@@ -239,11 +297,22 @@ fn apply(e: &mut Editor, ms: Vec<Message>) {
         m,
         Message::Apply(..)
             | Message::ResizeFrame(..)
+            | Message::Annotate(..)
+            | Message::MoveLayerGeometry(..)
+            | Message::PickLayer(..)
             | Message::Select(_)
             | Message::Undo
             | Message::Redo
     ));
     let _ = e.update(m);
+}
+
+fn rail_actions(view: &mut Screen<'_>) -> &'static [&'static str] {
+    if view.maybe_bounds("capture-action-brush".into()).is_some() {
+        FULL_ACTIONS
+    } else {
+        COMPACT_ACTIONS
+    }
 }
 fn click(e: &mut Editor, id: &str) {
     let mut frame = Screen::new(e);
@@ -251,6 +320,103 @@ fn click(e: &mut Editor, id: &str) {
     let ms = std::mem::take(&mut frame.messages);
     drop(frame);
     apply(e, ms);
+}
+
+/// Local UI command: dispatch the real button but deliberately do not execute any
+/// returned Task (clipboard, OS dialogs and native services are not qualified here).
+fn control(e: &mut Editor, id: &str) {
+    let mut view = Screen::new(e);
+    view.click_control(id);
+    let (_, _, mut messages) = view.finish();
+    assert_eq!(messages.len(), 1, "control {id} emitted {messages:?}");
+    drop(e.update(messages.pop().unwrap()));
+}
+fn choose_tool(e: &mut Editor, name: &str) {
+    let id = format!("capture-action-{name}");
+    if Screen::new(e).maybe_bounds(id.clone()).is_none() {
+        control(e, "capture-action-more");
+    }
+    control(e, &id);
+}
+
+fn layers(e: &Editor) -> Vec<LayerId> {
+    e.doc
+        .as_ref()
+        .unwrap()
+        .layers()
+        .iter()
+        .map(|l| l.id)
+        .collect()
+}
+fn layer_control(e: &mut Editor, id: LayerId, suffix: &str) {
+    control(e, &format!("capture-layer-{id}{suffix}"));
+}
+fn out_pixel(e: &Editor, x: u32, y: u32) -> [u8; 4] {
+    let d = e.doc.as_ref().unwrap();
+    let crop = d.crop_bounds();
+    let (w, h, rgba) = d.render_rgba().unwrap();
+    assert_eq!((w, h), (crop.width, crop.height));
+    let i = (4 * ((y - crop.y) * w + (x - crop.x))) as usize;
+    rgba[i..i + 4].try_into().unwrap()
+}
+
+/// Use the actual focused editor/input-method event path, preserving its widget
+/// tree across updates. No host IME/clipboard is involved, and the text value is
+/// entirely synthetic. Ctrl+A selects the entry's existing value; the input
+/// method event inserts non-ASCII text as real desktop composition would.
+fn replace_text(e: &mut Editor, id: &str, value: &str) {
+    let mut view = Screen::new(e);
+    view.click_control(id);
+    view.send(Event::Keyboard(keyboard::Event::ModifiersChanged(
+        keyboard::Modifiers::COMMAND,
+    )));
+    view.send(keyboard_press(
+        keyboard::Key::Character("a".into()),
+        keyboard::Modifiers::COMMAND,
+    ));
+    view.send(Event::Keyboard(keyboard::Event::ModifiersChanged(
+        keyboard::Modifiers::NONE,
+    )));
+    let status = view.send(Event::InputMethod(
+        iced::advanced::input_method::Event::Commit(value.to_owned()),
+    ));
+    assert_eq!(
+        status,
+        event::Status::Captured,
+        "editor input did not accept composed text"
+    );
+    let (_, _, messages) = view.finish();
+    assert!(!messages.is_empty(), "input event never updated the draft");
+    for msg in messages {
+        drop(e.update(msg));
+    }
+}
+
+/// Real pointer gesture with a sequence of source-space points. Different from
+/// the legacy crop helper: the resulting layer/count is asserted by callers,
+/// allowing both click-to-create tools and arbitrary-length freehand strokes.
+fn mark(e: &mut Editor, points: &[(f32, f32)]) {
+    assert!(!points.is_empty());
+    let source = original_rect(e.doc.as_ref().unwrap());
+    let mut view = Screen::new(e);
+    let fit = picture(view.viewport(), source);
+    let p = |&(x, y)| project(fit, source, x, y);
+    view.point(p(&points[0]));
+    let press = view.press();
+    for q in &points[1..] {
+        view.point(p(q));
+    }
+    let release = view.release();
+    assert!(press == event::Status::Captured || release == event::Status::Captured);
+    let (_, _, messages) = view.finish();
+    assert_eq!(
+        messages.len(),
+        1,
+        "gesture must produce exactly one local command: {messages:?}"
+    );
+    for msg in messages {
+        drop(e.update(msg));
+    }
 }
 fn drag(e: &mut Editor, start: (f32, f32), end: (f32, f32), interest: Option<(&Theme, f32, &str)>) {
     let c = original_rect(e.doc.as_ref().unwrap());
@@ -382,7 +548,7 @@ fn actual_rail_glyph_ink_is_optically_centered_across_themes_and_dpi() {
                 e.preview_scale = scale;
                 let mut view = Screen::new(&e);
                 let frame = view.frame(&theme, scale);
-                for name in ACTIONS {
+                for &name in rail_actions(&mut view) {
                     let role = match name {
                         "select" => Role::Selected,
                         "copy" => Role::Primary,
@@ -430,7 +596,14 @@ fn editor_renders_in_both_themes_at_four_widths_no_clipped_controls() {
             let mut view = Screen::new(&e);
             let dock = view.bounds("capture-dock".into());
             let mut hits = Vec::new();
-            for action in ACTIONS {
+            let actions = rail_actions(&mut view);
+            if width <= 380 {
+                assert_eq!(actions, COMPACT_ACTIONS);
+            }
+            if width >= 1080 {
+                assert_eq!(actions, FULL_ACTIONS);
+            }
+            for &action in actions {
                 let b = view.action(action);
                 assert!(
                     b.width >= 24. && b.height >= 24.,
@@ -881,7 +1054,7 @@ fn grip_relocates_dock_to_all_four_edges_without_editing_image() {
             matches!(edge, "top" | "bottom"),
             "{edge} tool orientation"
         );
-        for name in ACTIONS {
+        for &name in rail_actions(&mut v) {
             let hit = v.action(name);
             assert!(dock.contains(hit.center()));
         }
@@ -1113,6 +1286,582 @@ fn integer_physical_pointer_positions_at_fractional_scale() {
         );
     }
 }
+
+#[test]
+fn compact_tool_picker_reaches_every_hidden_editor_mode_without_clipping() {
+    let hidden = [
+        ("brush", AnnotationKind::Brush),
+        ("highlight", AnnotationKind::Highlight),
+        ("line", AnnotationKind::Line),
+        ("arrow", AnnotationKind::Arrow),
+        ("rectangle", AnnotationKind::Rectangle),
+        ("ellipse", AnnotationKind::Ellipse),
+        ("text", AnnotationKind::Text),
+        ("step", AnnotationKind::Step),
+        ("blur", AnnotationKind::Blur),
+        ("spotlight", AnnotationKind::Spotlight),
+    ];
+    for (w, h) in [(320., 360.), (380., 480.), (620., 480.)] {
+        let mut e = editor_with_sample(w, h);
+        drag(&mut e, (160.25, 110.25), (900.75, 520.75), None);
+        let expected = e.doc.as_ref().unwrap().crop_bounds();
+        let mut view = Screen::new(&e);
+        assert_eq!(rail_actions(&mut view), COMPACT_ACTIONS);
+        drop(view);
+        control(&mut e, "capture-action-more");
+        let mut view = Screen::new(&e);
+        let mut hits = Vec::new();
+        for id in hidden
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(["open", "capture"])
+        {
+            let b = view.action(id);
+            assert!(b.width >= 24. && b.height >= 24., "compact {id}: {b:?}");
+            assert!(
+                b.x >= 0. && b.y >= 0. && b.x + b.width <= w + 0.02 && b.y + b.height <= h + 0.02,
+                "compact {id} outside window at {w}×{h}: {b:?}"
+            );
+            for other in &hits {
+                assert!(
+                    b.intersection(other).is_none(),
+                    "overlapping compact controls {id}: {b:?} and {other:?}"
+                );
+            }
+            hits.push(b);
+        }
+        let frame = view.frame(&Theme::Dark, 1.);
+        write_if_requested(&frame, &format!("capture-iced-tool-picker-{}", w as u32));
+        drop(view);
+        // A real mode choice must dismiss the picker; reopening exposes all of
+        // the other tools. Only the tool changes, not document/crop/history.
+        for (i, (name, kind)) in hidden.iter().enumerate() {
+            if i > 0 {
+                control(&mut e, "capture-action-more");
+            }
+            control(&mut e, &format!("capture-action-{name}"));
+            assert!(
+                !e.tools_open,
+                "compact picker failed to dismiss after {name}"
+            );
+            assert_eq!(e.tool.kind(), Some(*kind));
+            assert_eq!(expected, e.doc.as_ref().unwrap().crop_bounds());
+            assert!(layers(&e).is_empty());
+        }
+    }
+}
+
+#[test]
+fn full_annotation_tools_commit_real_layers_and_export_pixels() {
+    let mut e = editor_with_sample(1440., 900.);
+    drag(&mut e, (130.25, 90.25), (1070.75, 640.75), None);
+    let original = e.doc.as_ref().unwrap().original_rgba();
+    let cropped = e.doc.as_ref().unwrap().crop_bounds();
+    let cases: [(&str, AnnotationKind, &[(f32, f32)]); 10] = [
+        (
+            "brush",
+            AnnotationKind::Brush,
+            &[(200., 200.), (220., 250.), (260., 210.), (280., 240.)],
+        ),
+        (
+            "highlight",
+            AnnotationKind::Highlight,
+            &[(330., 190.), (465., 220.)],
+        ),
+        ("line", AnnotationKind::Line, &[(200., 320.), (310., 320.)]),
+        (
+            "arrow",
+            AnnotationKind::Arrow,
+            &[(340., 310.), (450., 350.)],
+        ),
+        (
+            "rectangle",
+            AnnotationKind::Rectangle,
+            &[(500., 190.), (610., 250.)],
+        ),
+        (
+            "ellipse",
+            AnnotationKind::Ellipse,
+            &[(650., 190.), (780., 260.)],
+        ),
+        ("step", AnnotationKind::Step, &[(215., 410.)]),
+        (
+            "redact",
+            AnnotationKind::Redact,
+            &[(510., 310.), (620., 350.)],
+        ),
+        ("blur", AnnotationKind::Blur, &[(640., 320.), (760., 400.)]),
+        (
+            "spotlight",
+            AnnotationKind::Spotlight,
+            &[(180., 130.), (980., 520.)],
+        ),
+    ];
+    for (i, (tool, kind, points)) in cases.into_iter().enumerate() {
+        choose_tool(&mut e, tool);
+        mark(&mut e, points);
+        let d = e.doc.as_ref().unwrap();
+        assert_eq!(
+            d.layers().len(),
+            i + 1,
+            "{tool} did not add exactly one layer"
+        );
+        assert_eq!(d.layers().last().unwrap().kind, kind);
+        assert_eq!(d.crop_bounds(), cropped);
+        assert!(Arc::ptr_eq(&original, &d.original_rgba()));
+        if kind == AnnotationKind::Brush {
+            assert!(matches!(&d.layers().last().unwrap().geometry,Geometry::Path(p) if p.len()>=4));
+        }
+        if kind == AnnotationKind::Step {
+            assert!(matches!(
+                &d.layers().last().unwrap().geometry,
+                Geometry::Step { number: 1, .. }
+            ));
+        }
+    }
+    // Text is a real input draft: not an invented model edit. The inspector
+    // may open as part of the text gesture, but must keep focus for composition.
+    choose_tool(&mut e, "text");
+    mark(&mut e, &[(790., 425.)]);
+    replace_text(&mut e, "capture-layer-input", "Тест 42");
+    control(&mut e, "capture-layer-confirm");
+    let d = e.doc.as_ref().unwrap();
+    assert_eq!(d.layers().len(), 11);
+    assert!(
+        matches!(&d.layers().last().unwrap().geometry,Geometry::Text{value,..} if value=="Тест 42")
+    );
+    assert_eq!(d.crop_bounds(), cropped);
+    let rgba = d.render_rgba().unwrap();
+    let png = Document::from_png_bytes(&d.encode_png().unwrap()).unwrap();
+    assert_eq!(png.original_size(), (cropped.width, cropped.height));
+    assert_eq!(png.original_rgba().as_slice(), rgba.2.as_slice());
+    assert_eq!(out_pixel(&e, 550, 330), [17, 17, 17, 255]);
+    assert!(!Arc::ptr_eq(&png.original_rgba(), &original));
+    choose_tool(&mut e, "select");
+    control(&mut e, "capture-action-layers");
+    let mut view = Screen::new(&e);
+    let panel = view.bounds("capture-layers-panel".into());
+    // The full 11-layer scene forces vertical scrolling. The visible eye/lock
+    // cells must reserve real space for the thumb (it previously hid every lock).
+    let visible_ids = layers(&e);
+    for id in visible_ids.iter().rev().take(8) {
+        let eye = view.bounds(format!("capture-layer-{id}-visible"));
+        let lock = view.bounds(format!("capture-layer-{id}-lock"));
+        assert!(eye.intersection(&lock).is_none());
+        assert!(
+            panel.x + panel.width - lock.x - lock.width >= 10.,
+            "scrollbar can obscure lock {id}: panel={panel:?}, lock={lock:?}"
+        );
+    }
+    let frame = view.frame(&Theme::Dark, 1.);
+    write_if_requested(&frame, "capture-iced-full-parity-annotations");
+    // Scroll a real wheel event in the panel to access the bottom item, then
+    // manipulate it via its eye; this verifies rows beyond the initial nine.
+    view.point(Point::new(panel.center_x(), panel.center_y()));
+    view.send(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0., y: -1000. },
+    }));
+    let lock = view.scrolled_bounds(format!("capture-layer-{}-lock", visible_ids[0]));
+    assert!(panel.contains(lock.center()));
+    let eye = view.scrolled_bounds(format!("capture-layer-{}-visible", visible_ids[0]));
+    view.click_at(eye.center());
+    let (_, _, messages) = view.finish();
+    assert!(matches!(messages.as_slice(),[Message::LayerVisible(id)] if *id==visible_ids[0]));
+    for m in messages {
+        drop(e.update(m));
+    }
+    assert!(
+        !e.doc
+            .as_ref()
+            .unwrap()
+            .layer(visible_ids[0])
+            .unwrap()
+            .visible
+    );
+    click(&mut e, "undo");
+    assert!(
+        e.doc
+            .as_ref()
+            .unwrap()
+            .layer(visible_ids[0])
+            .unwrap()
+            .visible
+    );
+}
+
+#[test]
+fn layers_visibility_lock_order_rename_delete_and_undo_control_canonical_export() {
+    let mut e = editor_with_sample(1440., 900.);
+    drag(&mut e, (150.25, 90.25), (1020.75, 620.75), None);
+    let original = e.doc.as_ref().unwrap().original_rgba();
+    choose_tool(&mut e, "redact");
+    mark(&mut e, &[(390.25, 250.25), (740.75, 380.75)]);
+    let mask = layers(&e)[0];
+    choose_tool(&mut e, "line");
+    control(&mut e, "capture-inspector-color");
+    control(&mut e, "capture-color-0");
+    control(&mut e, "capture-inspector-size");
+    control(&mut e, "capture-size-12");
+    mark(&mut e, &[(430., 300.), (700., 300.)]);
+    let line = layers(&e)[1];
+    assert_eq!(out_pixel(&e, 550, 300), [255, 82, 82, 255]);
+    assert_eq!(out_pixel(&e, 550, 320), [17, 17, 17, 255]);
+    choose_tool(&mut e, "select");
+    control(&mut e, "capture-action-layers");
+    let mut view = Screen::new(&e);
+    let row = |id| format!("capture-layer-{id}");
+    assert!(
+        view.bounds(row(line)).y < view.bounds(row(mask)).y,
+        "list is not topmost-first"
+    );
+    drop(view);
+    layer_control(&mut e, mask, "");
+    layer_control(&mut e, mask, "-up");
+    assert_eq!(layers(&e), vec![line, mask]);
+    assert_eq!(out_pixel(&e, 550, 300), [17, 17, 17, 255]);
+    click(&mut e, "undo");
+    assert_eq!(layers(&e), vec![mask, line]);
+    assert_eq!(out_pixel(&e, 550, 300), [255, 82, 82, 255]);
+    click(&mut e, "redo");
+    assert_eq!(layers(&e), vec![line, mask]);
+    assert_eq!(out_pixel(&e, 550, 300), [17, 17, 17, 255]);
+    // Shell's primary ordering gesture is direct row drag (buttons remain an
+    // accessible alternative). Actual screen positions, one history entry.
+    let mut view = Screen::new(&e);
+    let a = view.bounds(row(mask)).center();
+    let b = view.bounds(row(line)).center();
+    view.point(a);
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(b);
+    assert!(view.messages.is_empty());
+    assert_eq!(view.release(), event::Status::Captured);
+    let (_, _, messages) = view.finish();
+    assert!(matches!(messages.as_slice(),[Message::LayerReorder(id,0)] if *id==mask));
+    for m in messages {
+        drop(e.update(m));
+    }
+    assert_eq!(layers(&e), vec![mask, line]);
+    assert_eq!(out_pixel(&e, 550, 300), [255, 82, 82, 255]);
+    click(&mut e, "undo");
+    assert_eq!(layers(&e), vec![line, mask]);
+    layer_control(&mut e, mask, "-visible");
+    let doc = e.doc.as_ref().unwrap();
+    assert!(!doc.layer(mask).unwrap().visible);
+    assert_eq!(out_pixel(&e, 550, 300), [255, 82, 82, 255]);
+    assert_eq!(out_pixel(&e, 550, 320), source_pixel(doc, 550, 320));
+    click(&mut e, "undo");
+    assert_eq!(out_pixel(&e, 550, 300), [17, 17, 17, 255]);
+    click(&mut e, "redo");
+    assert_eq!(out_pixel(&e, 550, 300), [255, 82, 82, 255]);
+    layer_control(&mut e, mask, "-visible");
+    layer_control(&mut e, mask, "");
+    layer_control(&mut e, mask, "-lock");
+    assert!(e.doc.as_ref().unwrap().layer(mask).unwrap().locked);
+    send_keyboard(
+        &mut e,
+        keyboard::Key::Named(keyboard::key::Named::Delete),
+        keyboard::Modifiers::NONE,
+    );
+    assert_eq!(
+        layers(&e),
+        vec![line, mask],
+        "Delete removed a locked layer"
+    );
+    assert_eq!(
+        out_pixel(&e, 550, 300),
+        [17, 17, 17, 255],
+        "lock changed visible pixels"
+    );
+    let mut view = Screen::new(&e);
+    let a = view.bounds(row(mask)).center();
+    let b = view.bounds(row(line)).center();
+    view.point(a);
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(b);
+    assert_eq!(view.release(), event::Status::Captured);
+    assert!(
+        view.messages.is_empty(),
+        "locked row drag emitted reorder or unrelated command: {:?}",
+        view.messages
+    );
+    drop(view);
+    assert_eq!(layers(&e), vec![line, mask]);
+    // The topmost redaction remains painted, but its locked hit target must allow
+    // choosing the lower, unlocked line through the exact same canvas position.
+    mark(&mut e, &[(550., 300.)]);
+    assert_eq!(e.selected_layer, Some(line));
+    layer_control(&mut e, mask, "-lock");
+    layer_control(&mut e, mask, "");
+    // Double-click the selected row while preserving widget cache across real
+    // updates. This matches the native loop and validates actual rename gesture.
+    let mut view = Screen::new(&e);
+    view.click_control(&row(mask));
+    let (cache, renderer, messages) = view.finish();
+    assert!(matches!(messages.as_slice(),[Message::ChooseLayer(id)] if *id==mask));
+    for m in messages {
+        drop(e.update(m));
+    }
+    let mut view = Screen::reused(&e, cache, renderer);
+    view.click_control(&row(mask));
+    let (_, _, messages) = view.finish();
+    assert!(matches!(messages.as_slice(),[Message::LayerRename(id)] if *id==mask));
+    for m in messages {
+        drop(e.update(m));
+    }
+    replace_text(&mut e, "capture-layer-input", "Privacy mask");
+    control(&mut e, "capture-layer-confirm");
+    assert_eq!(
+        e.doc.as_ref().unwrap().layer(mask).unwrap().name,
+        "Privacy mask"
+    );
+    assert_eq!(layers(&e), vec![line, mask]);
+    let mut view = Screen::new(&e);
+    let frame = view.frame(&Theme::Dark, 1.);
+    write_if_requested(&frame, "capture-iced-layer-inspector");
+    drop(view);
+    layer_control(&mut e, mask, "-delete");
+    assert_eq!(layers(&e), vec![line]);
+    assert_eq!(out_pixel(&e, 550, 300), [255, 82, 82, 255]);
+    click(&mut e, "undo");
+    let doc = e.doc.as_ref().unwrap();
+    assert_eq!(layers(&e), vec![line, mask]);
+    assert_eq!(doc.layer(mask).unwrap().name, "Privacy mask");
+    assert_eq!(out_pixel(&e, 550, 300), [17, 17, 17, 255]);
+    assert!(Arc::ptr_eq(&original, &doc.original_rgba()));
+    let rendered = doc.render_rgba().unwrap();
+    let png = Document::from_png_bytes(&doc.encode_png().unwrap()).unwrap();
+    assert_eq!(rendered.2.as_slice(), png.original_rgba().as_slice());
+}
+
+#[test]
+fn line_caps_dashes_and_selected_path_handles_are_real_edit_transactions() {
+    let mut e = editor_with_sample(1440., 900.);
+    drag(&mut e, (130.25, 90.25), (1070.75, 640.75), None);
+    choose_tool(&mut e, "line");
+    control(&mut e, "capture-inspector-caps");
+    control(&mut e, "capture-cap-start-dot");
+    control(&mut e, "capture-cap-end-arrow");
+    // The cap chooser stays open for choosing both ends; a second chip click folds it.
+    if e.inspector.is_some() {
+        control(&mut e, "capture-inspector-caps");
+    }
+    control(&mut e, "capture-inspector-dash");
+    mark(&mut e, &[(300., 260.), (600., 260.)]);
+    let id = layers(&e)[0];
+    let style = e.doc.as_ref().unwrap().layer(id).unwrap().style;
+    assert_eq!(
+        (style.start, style.end, style.dashed),
+        (Cap::Dot, Cap::Arrow, true)
+    );
+    let path = |e: &Editor| {
+        let l = e.doc.as_ref().unwrap().layer(id).unwrap();
+        if let Geometry::Path(p) = &l.geometry {
+            p.clone()
+        } else {
+            panic!("line is not a path")
+        }
+    };
+    let initial = path(&e);
+    choose_tool(&mut e, "select");
+    mark(&mut e, &[(400., 260.)]);
+    assert_eq!(e.selected_layer, Some(id));
+    // The same inspector edits the selected layer, not merely the next draft's defaults.
+    control(&mut e, "capture-inspector-color");
+    control(&mut e, "capture-color-4");
+    let style = e.doc.as_ref().unwrap().layer(id).unwrap().style;
+    assert_eq!(style.color, [100, 181, 246, 255]);
+    assert_eq!(layers(&e), vec![id]);
+    assert_eq!(path(&e), initial);
+    mark(&mut e, &[initial[0], (290., 280.)]);
+    let endpoints = path(&e);
+    assert_eq!(endpoints.len(), 2);
+    assert!((endpoints[0].0 - 290.).abs() < 0.1 && (endpoints[0].1 - 280.).abs() < 0.1);
+    assert_eq!(endpoints[1], initial[1]);
+    let midpoint = (
+        (endpoints[0].0 + endpoints[1].0) / 2.,
+        (endpoints[0].1 + endpoints[1].1) / 2.,
+    );
+    mark(&mut e, &[midpoint, (445., 320.)]);
+    let bent = path(&e);
+    assert_eq!(bent.len(), 3);
+    assert!((bent[1].0 - 445.).abs() < 0.1 && (bent[1].1 - 320.).abs() < 0.1);
+    assert_eq!(bent[0], endpoints[0]);
+    assert_eq!(bent[2], endpoints[1]);
+    let on_segment = (
+        bent[0].0 * 0.75 + bent[1].0 * 0.25,
+        bent[0].1 * 0.75 + bent[1].1 * 0.25,
+    );
+    mark(
+        &mut e,
+        &[on_segment, (on_segment.0 + 30., on_segment.1 + 40.)],
+    );
+    let moved = path(&e);
+    assert_eq!(moved.len(), 3);
+    for (a, b) in bent.iter().zip(&moved) {
+        assert!((b.0 - a.0 - 30.).abs() < 0.1 && (b.1 - a.1 - 40.).abs() < 0.1);
+    }
+    assert_eq!(e.doc.as_ref().unwrap().layer(id).unwrap().style, style);
+    click(&mut e, "undo");
+    assert_eq!(path(&e), bent);
+    click(&mut e, "undo");
+    assert_eq!(path(&e), endpoints);
+    click(&mut e, "redo");
+    assert_eq!(path(&e), bent);
+    assert_eq!(layers(&e), vec![id]);
+    let mut view = Screen::new(&e);
+    write_if_requested(&view.frame(&Theme::Dark, 1.), "capture-iced-path-handles");
+}
+
+#[test]
+fn image_actions_require_capabilities_and_explicit_service_dispatch() {
+    use super::services::{QrResult, ServiceAction, ServiceMessage};
+    use crate::platform::{QrCode, ToolCapabilities};
+    let mut e = editor_with_sample(1080., 740.);
+    drag(&mut e, (160.25, 110.25), (900.75, 520.75), None);
+    let crop = e.doc.as_ref().unwrap().crop_bounds();
+    drop(
+        e.update(Message::Service(ServiceMessage::Probed(ToolCapabilities {
+            ocr: false,
+            qr: false,
+        }))),
+    );
+    control(&mut e, "capture-action-more");
+    let mut view = Screen::new(&e);
+    for action in ["qr", "ocr"] {
+        let b = view.action(action);
+        view.point(b.center());
+        assert!(matches!(
+            view.interaction,
+            mouse::Interaction::Idle | mouse::Interaction::None
+        ));
+        view.click(action);
+        assert!(
+            view.messages.is_empty(),
+            "unavailable local {action} still dispatched"
+        );
+    }
+    let pin = view.action("pin");
+    view.point(pin.center());
+    assert_eq!(view.interaction, mouse::Interaction::Pointer);
+    write_if_requested(
+        &view.frame(&Theme::Dark, 1.),
+        "capture-iced-image-actions-unavailable",
+    );
+    drop(view);
+    drop(
+        e.update(Message::Service(ServiceMessage::Probed(ToolCapabilities {
+            ocr: true,
+            qr: true,
+        }))),
+    );
+    control(&mut e, "capture-action-ocr");
+    assert_eq!(e.services.pending_action(), Some(ServiceAction::Ocr));
+    assert!(!e.editable());
+    send_keyboard(
+        &mut e,
+        keyboard::Key::Character("z".into()),
+        keyboard::Modifiers::COMMAND,
+    );
+    assert_eq!(
+        e.doc.as_ref().unwrap().crop_bounds(),
+        crop,
+        "local service must block edit shortcuts while modal"
+    );
+    let cancelled = e.services.ticket();
+    control(&mut e, "capture-service-close");
+    assert!(!e.services.modal());
+    drop(e.update(Message::Service(ServiceMessage::OcrDone(
+        cancelled,
+        Ok("stale result".into()),
+    ))));
+    assert!(
+        !e.services.modal(),
+        "cancelled recognition populated result panel"
+    );
+
+    control(&mut e, "capture-action-more");
+    control(&mut e, "capture-action-ocr");
+    let ticket = e.services.ticket();
+    assert_ne!(ticket, cancelled);
+    drop(e.update(Message::Service(ServiceMessage::OcrDone(
+        ticket,
+        Ok("Synthetic OCR · Тест".into()),
+    ))));
+    assert!(e.services.modal());
+    assert!(
+        !e.services.working(),
+        "recognition automatically copied text"
+    );
+    let mut view = Screen::new(&e);
+    let panel = view.bounds("capture-service-result".into());
+    assert!(panel.contains(view.bounds("capture-service-copy".into()).center()));
+    write_if_requested(
+        &view.frame(&Theme::Light, 1.),
+        "capture-iced-ocr-result-fixture",
+    );
+    drop(view);
+    control(&mut e, "capture-service-copy");
+    assert!(e.services.working()); // only dispatch, clipboard Task deliberately never executed
+    drop(e.update(Message::Service(ServiceMessage::TextCopied(ticket, Ok(())))));
+    assert!(!e.services.working());
+    control(&mut e, "capture-service-close");
+    assert!(!e.services.modal());
+
+    control(&mut e, "capture-action-more");
+    control(&mut e, "capture-action-qr");
+    let ticket = e.services.ticket();
+    let fixture = QrResult::fixture(
+        vec![
+            QrCode {
+                text: "https://example.invalid/never-open".into(),
+                bounds: None,
+            },
+            QrCode {
+                text: "second synthetic code".into(),
+                bounds: None,
+            },
+        ],
+        (crop.width, crop.height),
+    );
+    drop(e.update(Message::Service(ServiceMessage::QrDone(
+        ticket,
+        Ok(fixture),
+    ))));
+    assert!(e.services.modal());
+    assert!(
+        !e.services.working(),
+        "QR detection automatically initiated another operation"
+    );
+    let mut view = Screen::new(&e);
+    view.click_control("capture-service-qr-1");
+    let (_, _, messages) = view.finish();
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::Service(ServiceMessage::SelectQr(1))]
+    ));
+    for m in messages {
+        drop(e.update(m));
+    }
+    let mut view = Screen::new(&e);
+    write_if_requested(
+        &view.frame(&Theme::Dark, 1.),
+        "capture-iced-qr-result-fixture",
+    );
+    drop(view);
+    control(&mut e, "capture-service-close");
+    assert!(!e.services.modal());
+
+    control(&mut e, "capture-action-more");
+    control(&mut e, "capture-action-pin");
+    assert_eq!(e.services.pending_action(), Some(ServiceAction::Pin));
+    assert!(
+        !e.services.has_pins(),
+        "pin appeared before snapshot worker completion"
+    );
+    assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), crop);
+    // Nothing here polled a backend, a native pin window, network, or OS clipboard.
+}
+
 #[test]
 #[ignore = "opt-in: PENTAD_CAPTURE_BENCH_SCENE must point to the documented synthetic 4K scene"]
 fn headless_4k_trace() {

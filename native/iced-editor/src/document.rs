@@ -1,5 +1,6 @@
 //! Non-destructive, integer-pixel editor. The original is immutable, even across undo,
 //! rendering, and background exports. All edit geometry is half-open and source-relative.
+use crate::annotation::{AnnotationKind, Cap, Geometry, Layer, LayerId, Style};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -68,22 +69,24 @@ impl PixelRect {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Edit {
-    Crop(PixelRect),
-    Redact(PixelRect),
+#[derive(Clone)]
+struct EditState {
+    crop: PixelRect,
+    layers: Arc<Vec<Arc<Layer>>>,
 }
 
-/// A clone shares its sole decoded RGBA raster and copies only a small rectangle log.
-/// No intermediate bitmap or decoded PNG is retained for undo.
+/// Shared immutable source and bounded metadata snapshots. Strokes and text are
+/// themselves shared by Arc; undo never copies source or prior stroke data.
 #[derive(Clone)]
 pub struct Document {
     width: u32,
     height: u32,
     source: Arc<Vec<u8>>,
     opaque: bool,
-    edits: Vec<Edit>,
+    edits: Vec<EditState>,
     head: usize,
+    next_id: LayerId,
+    revision: u64,
 }
 
 // An event/debug log must never dump the user's screenshot or giant pixel buffers.
@@ -179,8 +182,18 @@ impl Document {
             height,
             source: Arc::new(rgba),
             opaque,
-            edits: Vec::new(),
+            edits: vec![EditState {
+                crop: PixelRect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                layers: Arc::new(Vec::new()),
+            }],
             head: 0,
+            next_id: 1,
+            revision: 0,
         })
     }
 
@@ -334,76 +347,281 @@ impl Document {
         Arc::clone(&self.source)
     }
     pub fn crop_bounds(&self) -> PixelRect {
-        self.edits[..self.head]
-            .iter()
-            .rev()
-            .find_map(|op| match op {
-                Edit::Crop(r) => Some(*r),
-                _ => None,
-            })
-            .unwrap_or(PixelRect {
-                x: 0,
-                y: 0,
-                width: self.width,
-                height: self.height,
-            })
+        self.edits[self.head].crop
+    }
+    pub fn visual_revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn layers(&self) -> &[Arc<Layer>] {
+        &self.edits[self.head].layers
+    }
+    pub fn layer(&self, id: LayerId) -> Option<&Layer> {
+        self.layers().iter().find(|l| l.id == id).map(Arc::as_ref)
     }
     pub fn redactions(&self) -> impl Iterator<Item = PixelRect> + '_ {
-        self.edits[..self.head].iter().filter_map(|op| match op {
-            Edit::Redact(r) => Some(*r),
-            _ => None,
+        self.layers().iter().filter_map(|l| {
+            if l.visible && l.kind == AnnotationKind::Redact {
+                if let Geometry::Box(r) = l.geometry {
+                    Some(r)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
         })
     }
-    fn push(&mut self, op: Edit) -> bool {
-        self.edits.truncate(self.head);
-        self.edits.push(op);
-        self.head = self.edits.len();
-        true
-    }
-    /// Replace the active crop from an editor displaying the entire immutable source.
-    /// A frame may move, expand, or return to the whole image; previous redactions
-    /// keep their original coordinates and become visible again on expansion.
-    pub fn set_crop(&mut self, rect: PixelRect) -> bool {
-        let source = PixelRect {
+    fn full(&self) -> PixelRect {
+        PixelRect {
             x: 0,
             y: 0,
             width: self.width,
             height: self.height,
-        };
-        let Some(r) = source.intersection(rect) else {
+        }
+    }
+    fn push(&mut self, state: EditState) -> bool {
+        self.edits.truncate(self.head + 1);
+        self.edits.push(state);
+        if self.edits.len() > 129 {
+            self.edits.remove(0);
+        }
+        self.head = self.edits.len() - 1;
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+    fn set_layers(&mut self, layers: Vec<Arc<Layer>>) -> bool {
+        self.push(EditState {
+            crop: self.crop_bounds(),
+            layers: Arc::new(layers),
+        })
+    }
+    pub fn set_crop(&mut self, rect: PixelRect) -> bool {
+        let Some(r) = self.full().intersection(rect) else {
             return false;
         };
         if r == self.crop_bounds() {
             return false;
         }
-        self.push(Edit::Crop(r))
+        self.push(EditState {
+            crop: r,
+            layers: self.edits[self.head].layers.clone(),
+        })
     }
-
-    /// Apply a relative-to-current selection (never enlarges the existing crop).
     pub fn crop(&mut self, rect: PixelRect) -> bool {
-        let bounds = self.crop_bounds();
-        match bounds.intersection(rect) {
-            Some(r) if r != bounds => self.push(Edit::Crop(r)),
-            _ => false,
-        }
+        self.crop_bounds()
+            .intersection(rect)
+            .is_some_and(|r| self.set_crop(r))
     }
     pub fn redact(&mut self, rect: PixelRect) -> bool {
-        let Some(r) = self.crop_bounds().intersection(rect) else {
+        self.crop_bounds().intersection(rect).is_some_and(|r| {
+            self.add_layer(AnnotationKind::Redact, Geometry::Box(r), Style::default())
+                .is_ok()
+        })
+    }
+    fn normalize_geometry(&self, kind: AnnotationKind, geometry: Geometry) -> Option<Geometry> {
+        if !geometry.valid(kind) {
+            return None;
+        }
+        match geometry {
+            Geometry::Box(r) => self.full().intersection(r).map(Geometry::Box),
+            Geometry::Path(mut p) => {
+                for (x, y) in &mut p {
+                    *x = x.clamp(0., self.width as f32);
+                    *y = y.clamp(0., self.height as f32);
+                }
+                let g = Geometry::Path(p);
+                g.valid(kind).then_some(g)
+            }
+            Geometry::Text {
+                position: (x, y),
+                value,
+            } => Some(Geometry::Text {
+                position: (
+                    x.clamp(0., self.width.saturating_sub(1) as f32),
+                    y.clamp(0., self.height.saturating_sub(1) as f32),
+                ),
+                value,
+            }),
+            Geometry::Step {
+                position: (x, y),
+                number,
+            } => Some(Geometry::Step {
+                position: (
+                    x.clamp(0., self.width.saturating_sub(1) as f32),
+                    y.clamp(0., self.height.saturating_sub(1) as f32),
+                ),
+                number,
+            }),
+        }
+    }
+    fn point_budget(&self, exclude: Option<LayerId>, geometry: &Geometry) -> bool {
+        let count = |g: &Geometry| match g {
+            Geometry::Path(p) => p.len(),
+            _ => 0,
+        };
+        let existing: usize = self
+            .layers()
+            .iter()
+            .filter(|l| Some(l.id) != exclude)
+            .map(|l| count(&l.geometry))
+            .sum();
+        existing.saturating_add(count(geometry)) <= 100_000
+    }
+    pub fn add_layer(
+        &mut self,
+        kind: AnnotationKind,
+        geometry: Geometry,
+        mut style: Style,
+    ) -> Result<LayerId, String> {
+        if self.layers().len() >= 2000 {
+            return Err("Too many layers".into());
+        }
+        if !style.valid() {
+            return Err("Invalid annotation style".into());
+        }
+        if !self.point_budget(None, &geometry) {
+            return Err("Too many drawing points".into());
+        }
+        let mut geometry = self
+            .normalize_geometry(kind, geometry)
+            .ok_or("Invalid layer geometry")?;
+        if let Geometry::Step { number, .. } = &mut geometry {
+            if *number == 0 {
+                *number = self
+                    .layers()
+                    .iter()
+                    .filter_map(|l| {
+                        if let Geometry::Step { number, .. } = l.geometry {
+                            Some(number)
+                        } else {
+                            None
+                        }
+                    })
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+            }
+            if *number > 999 {
+                return Err("Too many step markers".into());
+            }
+        }
+        if kind == AnnotationKind::Arrow && style.end == Cap::None {
+            style.end = Cap::Arrow;
+        }
+        let id = self.next_id;
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("Layer ID limit exceeded")?;
+        let mut layers = self.layers().to_vec();
+        layers.push(Arc::new(Layer {
+            id,
+            kind,
+            name: String::new(),
+            visible: true,
+            locked: false,
+            style,
+            geometry,
+        }));
+        self.set_layers(layers);
+        Ok(id)
+    }
+    fn change_layer(
+        &mut self,
+        id: LayerId,
+        allow_locked: bool,
+        change: impl FnOnce(&mut Layer),
+    ) -> bool {
+        let Some(index) = self.layers().iter().position(|l| l.id == id) else {
             return false;
         };
-        self.push(Edit::Redact(r))
+        let old = &self.layers()[index];
+        if old.locked && !allow_locked {
+            return false;
+        }
+        let mut new = (**old).clone();
+        change(&mut new);
+        if new == **old {
+            return false;
+        }
+        let mut layers = self.layers().to_vec();
+        layers[index] = Arc::new(new);
+        self.set_layers(layers)
+    }
+    pub fn set_layer_name(&mut self, id: LayerId, name: &str) -> bool {
+        if name.contains('\0') {
+            return false;
+        }
+        let name = name.trim().chars().take(64).collect();
+        self.change_layer(id, true, |l| l.name = name)
+    }
+    pub fn set_layer_visible(&mut self, id: LayerId, value: bool) -> bool {
+        self.change_layer(id, true, |l| l.visible = value)
+    }
+    pub fn set_layer_locked(&mut self, id: LayerId, value: bool) -> bool {
+        self.change_layer(id, true, |l| l.locked = value)
+    }
+    pub fn set_layer_style(&mut self, id: LayerId, style: Style) -> bool {
+        if !style.valid() {
+            return false;
+        }
+        self.change_layer(id, false, |l| l.style = style)
+    }
+    pub fn set_layer_geometry(&mut self, id: LayerId, g: Geometry) -> bool {
+        if !self.point_budget(Some(id), &g) {
+            return false;
+        }
+        let Some(layer) = self.layer(id) else {
+            return false;
+        };
+        let Some(g) = self.normalize_geometry(layer.kind, g) else {
+            return false;
+        };
+        if matches!(g, Geometry::Step { number: 0, .. }) {
+            return false;
+        }
+        self.change_layer(id, false, |l| l.geometry = g)
+    }
+    pub fn move_layer(&mut self, id: LayerId, index: usize) -> bool {
+        let Some(from) = self.layers().iter().position(|l| l.id == id && !l.locked) else {
+            return false;
+        };
+        let to = index.min(self.layers().len() - 1);
+        if from == to {
+            return false;
+        }
+        let mut layers = self.layers().to_vec();
+        let l = layers.remove(from);
+        layers.insert(to, l);
+        self.set_layers(layers)
+    }
+    pub fn delete_layer(&mut self, id: LayerId) -> bool {
+        let Some(from) = self.layers().iter().position(|l| l.id == id && !l.locked) else {
+            return false;
+        };
+        let mut layers = self.layers().to_vec();
+        layers.remove(from);
+        self.set_layers(layers)
+    }
+    pub fn hit_layer(&self, position: (f32, f32)) -> Option<LayerId> {
+        self.layers()
+            .iter()
+            .rev()
+            .find(|l| l.visible && !l.locked && l.hit(position))
+            .map(|l| l.id)
     }
     pub fn can_undo(&self) -> bool {
-        self.head != 0
+        self.head > 0
     }
     pub fn can_redo(&self) -> bool {
-        self.head < self.edits.len()
+        self.head + 1 < self.edits.len()
     }
     pub fn undo(&mut self) -> bool {
         if !self.can_undo() {
             return false;
         }
         self.head -= 1;
+        self.revision = self.revision.wrapping_add(1);
         true
     }
     pub fn redo(&mut self) -> bool {
@@ -411,13 +629,49 @@ impl Document {
             return false;
         }
         self.head += 1;
+        self.revision = self.revision.wrapping_add(1);
         true
     }
-
+    pub fn render_preview(&self, width: u32, height: u32) -> Result<Vec<u8>, String> {
+        self.render_region_preview(self.full(), width, height)
+    }
+    pub fn render_region_preview(
+        &self,
+        region: PixelRect,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        rgba_len(width, height)?;
+        if self.full().intersection(region) != Some(region) {
+            return Err("Invalid preview bounds".into());
+        }
+        crate::composite::render(
+            &self.source,
+            self.width,
+            self.height,
+            region,
+            width,
+            height,
+            self.layers(),
+        )
+    }
     /// Only run for export. Rows without edits borrow the original allocation. A row
     /// crossing redactions uses a single reusable scratch row, regardless of history.
     fn paint_rows(&self, mut write: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
         let crop = self.crop_bounds();
+        if self
+            .layers()
+            .iter()
+            .any(|l| l.visible && l.kind != AnnotationKind::Redact)
+        {
+            let pixels = self
+                .render_region_preview(crop, crop.width, crop.height)
+                .map_err(io::Error::other)?;
+            for row in pixels.chunks_exact(crop.width as usize * 4) {
+                write(row)?;
+            }
+            return Ok(());
+        }
         let redactions: Vec<_> = self
             .redactions()
             .filter_map(|r| r.intersection(crop))
@@ -450,6 +704,17 @@ impl Document {
     }
     pub fn render_rgba(&self) -> Result<(u32, u32, Vec<u8>), String> {
         let r = self.crop_bounds();
+        if self
+            .layers()
+            .iter()
+            .any(|l| l.visible && l.kind != AnnotationKind::Redact)
+        {
+            return Ok((
+                r.width,
+                r.height,
+                self.render_region_preview(r, r.width, r.height)?,
+            ));
+        }
         let mut pixels = Vec::new();
         pixels
             .try_reserve_exact(rgba_len(r.width, r.height)?)

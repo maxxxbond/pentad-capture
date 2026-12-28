@@ -1,7 +1,11 @@
-//! The original image handle never changes during an edit. One canvas caches committed
-//! geometry; the small, transient gesture layer never touches the export renderer.
+//! Frozen source plus a bounded, revision-keyed composition of the visible crop.
+//! Pointer gestures draw cheap transient geometry; only completed edits rebuild the
+//! committed preview. Export uses the same document layer compositor.
 use super::{Message, Tool, appearance::tokens};
-use crate::document::{Document, PixelRect};
+use crate::{
+    annotation::{AnnotationKind, Cap, Geometry as LayerGeometry, Layer, LayerId, Style},
+    document::{Document, PixelRect},
+};
 use iced::widget::canvas::{self, Action, Cache, Frame, Geometry, Path, Stroke};
 use iced::{Color, Event, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse, window};
 
@@ -44,6 +48,23 @@ impl Fit {
         (
             f64::from(self.pixels.x) + x * f64::from(self.pixels.width),
             f64::from(self.pixels.y) + y * f64::from(self.pixels.height),
+        )
+    }
+    fn point(&self, p: (f32, f32)) -> Point {
+        let r = self.screen;
+        Point::new(
+            r.x + (p.0 - self.pixels.x as f32) * r.width / self.pixels.width as f32,
+            r.y + (p.1 - self.pixels.y as f32) * r.height / self.pixels.height as f32,
+        )
+    }
+    fn logical_scale(&self) -> f32 {
+        self.screen.width / self.pixels.width as f32
+    }
+    fn source_point(&self, p: Point, bounds: PixelRect) -> (f32, f32) {
+        let (x, y) = self.pixel(p);
+        (
+            x.clamp(bounds.x as f64, (bounds.x + bounds.width) as f64) as f32,
+            y.clamp(bounds.y as f64, (bounds.y + bounds.height) as f64) as f32,
         )
     }
     fn project(&self, p: PixelRect) -> Option<Rectangle> {
@@ -252,6 +273,101 @@ impl PreviewCache {
     }
 }
 
+/// A visible-layer composite of the current crop, rendered with the export engine.
+/// No excluded source texels can be sampled at fractional output scale. Keeping only
+/// one bounded texture makes a drag independent of source size and prior layer count.
+#[derive(Default)]
+struct RasterState {
+    original: PreviewCache,
+    composite: std::cell::RefCell<Option<Composite>>,
+}
+struct Composite {
+    source: iced::advanced::image::Id,
+    revision: u64,
+    rect: PixelRect,
+    width: u32,
+    height: u32,
+    handle: Option<iced::widget::image::Handle>,
+}
+fn composition_size(rect: PixelRect, target: Rectangle, scale: f32, small: bool) -> (u32, u32) {
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
+    let longest = rect.width.max(rect.height);
+    // Retain every texel on tiny magnified icons, where nearest sampling of a
+    // crop-only raster is important to avoid neighbouring excluded colours.
+    let desired = (target.width.max(target.height) * scale).ceil().max(1.) as u32;
+    let bound = if small {
+        desired.max(1024).min(2048)
+    } else {
+        desired.min(longest).min(2048)
+    };
+    let w = ((u64::from(rect.width) * u64::from(bound)) / u64::from(longest)).max(1) as u32;
+    let h = ((u64::from(rect.height) * u64::from(bound)) / u64::from(longest)).max(1) as u32;
+    (w, h)
+}
+impl RasterState {
+    fn composed(
+        &self,
+        doc: &Document,
+        source: &iced::widget::image::Handle,
+        rect: PixelRect,
+        target: Rectangle,
+        scale: f32,
+    ) -> Option<iced::widget::image::Handle> {
+        let (width, height) = composition_size(rect, target, scale, tiny(original(doc)));
+        let revision = doc.visual_revision();
+        let mut slot = self.composite.borrow_mut();
+        if !slot.as_ref().is_some_and(|p| {
+            p.source == source.id()
+                && p.revision == revision
+                && p.rect == rect
+                && p.width == width
+                && p.height == height
+        }) {
+            let handle = doc
+                .render_region_preview(rect, width, height)
+                .ok()
+                .and_then(|pixels| {
+                    (pixels.len() == width as usize * height as usize * 4)
+                        .then(|| iced::widget::image::Handle::from_rgba(width, height, pixels))
+                });
+            *slot = Some(Composite {
+                source: source.id(),
+                revision,
+                rect,
+                width,
+                height,
+                handle,
+            });
+        }
+        slot.as_ref().and_then(|p| p.handle.clone())
+    }
+}
+
+fn unavailable_preview(r: &mut Renderer, b: Rectangle, t: &Theme, clip: Rectangle) {
+    use iced::advanced::text::{Renderer as _, Text};
+    let size = Size::new((b.width - 20.).max(1.), (b.height - 20.).max(1.));
+    let text = Text {
+        content: "Preview unavailable".into(),
+        bounds: size,
+        size: iced::Pixels(15.),
+        line_height: iced::advanced::text::LineHeight::default(),
+        font: r.default_font(),
+        align_x: iced::advanced::text::Alignment::Center,
+        align_y: iced::alignment::Vertical::Center,
+        shaping: iced::advanced::text::Shaping::Advanced,
+        wrapping: iced::advanced::text::Wrapping::Word,
+    };
+    r.fill_text(
+        text,
+        Point::new(b.center_x(), b.center_y()),
+        tokens(t).text,
+        clip,
+    );
+}
 /// Stable full-source fit like ScreenshotCanvas.qml. Keep outside context for editing;
 /// the next layer dims it. The selected raster is independently clipped and never samples
 /// it. Using just Image::crop is unsafe on tiny-skia 0.14.1 (per-image clipping ignored).
@@ -263,10 +379,10 @@ pub(super) struct Raster<'a> {
 }
 impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
     fn tag(&self) -> iced::advanced::widget::tree::Tag {
-        iced::advanced::widget::tree::Tag::of::<PreviewCache>()
+        iced::advanced::widget::tree::Tag::of::<RasterState>()
     }
     fn state(&self) -> iced::advanced::widget::tree::State {
-        iced::advanced::widget::tree::State::new(PreviewCache::default())
+        iced::advanced::widget::tree::State::new(RasterState::default())
     }
     fn size(&self) -> Size<iced::Length> {
         Size::new(iced::Length::Fill, iced::Length::Fill)
@@ -301,7 +417,44 @@ impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
         };
         let offset = iced::Vector::new(b.x, b.y);
         let mut target = fit.screen + offset;
-        let cache = tree.state.downcast_ref::<PreviewCache>();
+        let state = tree.state.downcast_ref::<RasterState>();
+        let crop = self.doc.crop_bounds();
+        let layers = self.doc.layers().iter().any(|l| l.visible);
+        let composed = if layers {
+            let crop_screen = fit.project(crop).map(|p| p + offset).unwrap_or(target);
+            state.composed(self.doc, self.handle, crop, crop_screen, self.scale)
+        } else {
+            state.composite.borrow_mut().take();
+            None
+        };
+        let crop_screen = fit.project(crop).map(|p| p + offset).unwrap_or(target);
+        // A whole-source composition fills the base directly: no duplicate draw.
+        if layers && crop == orig {
+            if let Some(clip) = target.intersection(viewport) {
+                r.with_layer(clip, |r| {
+                    r.fill_quad(
+                        Quad {
+                            bounds: target,
+                            ..Default::default()
+                        },
+                        tokens(t).matte,
+                    );
+                    if let Some(h) = composed {
+                        r.draw_image(
+                            Image::new(h).filter_method(FilterMethod::Nearest),
+                            target,
+                            clip,
+                        );
+                    } else {
+                        unavailable_preview(r, target, t, clip);
+                    }
+                });
+            }
+            // Fail closed on preview allocation/render error. Never present an
+            // unredacted source underneath a failed redaction composition.
+            return;
+        }
+        let cache = &state.original;
         let preview = if self.scale == 1.0 {
             cache.texture(self.doc, self.handle, target)
         } else {
@@ -330,7 +483,30 @@ impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
             };
             r.draw_image(image, target, clip)
         });
-        if let Some(patch) = self.patch {
+        if layers {
+            if let Some(clip) = crop_screen.intersection(viewport) {
+                r.with_layer(clip, |r| {
+                    // A composite has straight alpha; overlaying it on the original
+                    // directly would double-blend semitransparent source pixels.
+                    r.fill_quad(
+                        Quad {
+                            bounds: crop_screen,
+                            ..Default::default()
+                        },
+                        tokens(t).matte,
+                    );
+                    if let Some(h) = composed {
+                        r.draw_image(
+                            Image::new(h).filter_method(FilterMethod::Nearest),
+                            crop_screen,
+                            clip,
+                        );
+                    } else {
+                        unavailable_preview(r, crop_screen, t, clip);
+                    }
+                });
+            }
+        } else if let Some(patch) = self.patch {
             let Some(rect) = fit.project(patch.rect).map(|p| p + offset) else {
                 return;
             };
@@ -355,11 +531,24 @@ impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
     }
 }
 #[derive(Clone, Copy)]
+enum Mode {
+    Frame(Option<(i8, i8)>),
+    Draw,
+    Pick(Option<LayerId>),
+    Move(LayerId),
+    PathPoint(LayerId, usize, bool),
+}
 struct Drag {
     epoch: u64,
     origin: Point,
     end: Point,
-    handle: Option<(i8, i8)>,
+    mode: Mode,
+    points: Vec<(f32, f32)>,
+}
+impl Drag {
+    fn moved(&self) -> bool {
+        self.origin.distance(self.end) >= 1.5
+    }
 }
 #[derive(Default)]
 pub(super) struct Gesture {
@@ -371,8 +560,11 @@ pub(super) struct Marks<'a> {
     pub epoch: u64,
     pub tool: Tool,
     pub enabled: bool,
+    pub selected_layer: Option<LayerId>,
+    pub style: Style,
 }
 const REDACT: Color = Color::from_rgb8(17, 17, 17);
+const MAX_STROKE_POINTS: usize = 32_768;
 fn handles(r: Rectangle) -> impl Iterator<Item = ((i8, i8), Point)> {
     [
         (-1, -1),
@@ -413,9 +605,12 @@ fn handle_at(r: Rectangle, p: Point) -> Option<(i8, i8)> {
         .min_by(|(_, a), (_, b)| p.distance(*a).total_cmp(&p.distance(*b)))
         .map(|(h, _)| h)
 }
-fn dragged(fit: Fit, drag: Drag, c: PixelRect, tool: Tool) -> Option<PixelRect> {
+fn frame_geometry(fit: Fit, drag: &Drag, c: PixelRect, tool: Tool) -> Option<PixelRect> {
     let (a, b) = (fit.pixel(drag.origin), fit.pixel(drag.end));
-    if tool == Tool::Select && drag.handle.is_none() {
+    let Mode::Frame(handle) = drag.mode else {
+        return None;
+    };
+    if tool == Tool::Select && handle.is_none() {
         let x = (f64::from(c.x) + b.0 - a.0)
             .round()
             .clamp(0., f64::from(fit.pixels.width - c.width)) as u32;
@@ -424,7 +619,7 @@ fn dragged(fit: Fit, drag: Drag, c: PixelRect, tool: Tool) -> Option<PixelRect> 
             .clamp(0., f64::from(fit.pixels.height - c.height)) as u32;
         return Some(PixelRect { x, y, ..c });
     }
-    if let Some((hx, hy)) = drag.handle {
+    if let Some((hx, hy)) = handle {
         let orig = fit.pixels;
         let (mut l, mut r, mut t, mut e) = (
             f64::from(c.x),
@@ -444,7 +639,369 @@ fn dragged(fit: Fit, drag: Drag, c: PixelRect, tool: Tool) -> Option<PixelRect> 
         };
         PixelRect::from_drag((l, t), (r, e), orig)
     } else {
-        PixelRect::from_drag(a, b, if tool == Tool::Redact { c } else { fit.pixels })
+        PixelRect::from_drag(a, b, fit.pixels)
+    }
+}
+fn annotation_geometry(
+    fit: Fit,
+    drag: &Drag,
+    crop: PixelRect,
+    tool: Tool,
+) -> Option<LayerGeometry> {
+    match tool {
+        Tool::Brush => {
+            let mut points = drag.points.clone();
+            // Preserve a tap as a visible round dot; preserve the last endpoint if
+            // the bounded stroke buffer filled during a long uninterrupted drag.
+            let p = fit.source_point(drag.end, crop);
+            if points.last() != Some(&p) {
+                if points.len() >= MAX_STROKE_POINTS {
+                    *points.last_mut()? = p;
+                } else {
+                    points.push(p);
+                }
+            }
+            (!points.is_empty()).then_some(LayerGeometry::Path(points))
+        }
+        Tool::Line | Tool::Arrow => {
+            let a = fit.source_point(drag.origin, crop);
+            let b = fit.source_point(drag.end, crop);
+            ((a.0 - b.0).hypot(a.1 - b.1) >= 0.5).then_some(LayerGeometry::Path(vec![a, b]))
+        }
+        Tool::Step => Some(LayerGeometry::Step {
+            position: fit.source_point(drag.origin, crop),
+            number: 0,
+        }),
+        Tool::Text | Tool::Select | Tool::Crop => None,
+        _ => PixelRect::from_drag(fit.pixel(drag.origin), fit.pixel(drag.end), crop)
+            .map(LayerGeometry::Box),
+    }
+}
+fn layer_geometry(fit: Fit, drag: &Drag, layer: &Layer) -> Option<LayerGeometry> {
+    if layer.locked || !layer.visible || !drag.moved() {
+        return None;
+    }
+    if let Mode::PathPoint(_, index, insert) = drag.mode {
+        let LayerGeometry::Path(mut points) = layer.geometry.clone() else {
+            return None;
+        };
+        let p = fit.source_point(drag.end, fit.pixels);
+        if insert {
+            if points.len() >= 18 || index >= points.len() {
+                return None;
+            }
+            points.insert(index + 1, p);
+        } else {
+            *points.get_mut(index)? = p;
+        }
+        return Some(LayerGeometry::Path(points));
+    }
+    let (a, b) = (fit.pixel(drag.origin), fit.pixel(drag.end));
+    let (mut dx, mut dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+    // Move the entire geometry as one layer, clamping the translation rather than
+    // individual vertices. A path must not deform when it reaches an image edge.
+    let (x, y, w, h) = layer.bounds();
+    let max_x = fit.pixels.width as f32;
+    let max_y = fit.pixels.height as f32;
+    if w <= max_x {
+        dx = dx.clamp(-x, max_x - x - w);
+    } else {
+        dx = dx.clamp(-x.max(0.), (max_x - x).max(0.));
+    }
+    if h <= max_y {
+        dy = dy.clamp(-y, max_y - y - h);
+    } else {
+        dy = dy.clamp(-y.max(0.), (max_y - y).max(0.));
+    }
+    Some(match &layer.geometry {
+        LayerGeometry::Box(r) => LayerGeometry::Box(PixelRect {
+            x: (r.x as f32 + dx).round().clamp(0., max_x - r.width as f32) as u32,
+            y: (r.y as f32 + dy).round().clamp(0., max_y - r.height as f32) as u32,
+            ..*r
+        }),
+        LayerGeometry::Path(points) => {
+            LayerGeometry::Path(points.iter().map(|&(x, y)| (x + dx, y + dy)).collect())
+        }
+        LayerGeometry::Text {
+            position: (x, y),
+            value,
+        } => LayerGeometry::Text {
+            position: (x + dx, y + dy),
+            value: value.clone(),
+        },
+        LayerGeometry::Step {
+            position: (x, y),
+            number,
+        } => LayerGeometry::Step {
+            position: (x + dx, y + dy),
+            number: *number,
+        },
+    })
+}
+fn path_control_points(fit: Fit, layer: &Layer) -> Vec<(Point, usize, bool)> {
+    if !matches!(layer.kind, AnnotationKind::Line | AnnotationKind::Arrow)
+        || layer.locked
+        || !layer.visible
+    {
+        return vec![];
+    }
+    let LayerGeometry::Path(points) = &layer.geometry else {
+        return vec![];
+    };
+    let mut result = points
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| (fit.point(p), i, false))
+        .collect::<Vec<_>>();
+    if points.len() < 18 {
+        result.extend(points.windows(2).enumerate().map(|(i, w)| {
+            let (a, b) = (w[0], w[1]);
+            (fit.point(((a.0 + b.0) / 2., (a.1 + b.1) / 2.)), i, true)
+        }));
+    }
+    result
+}
+fn path_handle_at(fit: Fit, layer: &Layer, p: Point) -> Option<(usize, bool)> {
+    path_control_points(fit, layer)
+        .into_iter()
+        .filter(|(q, _, middle)| p.distance(*q) <= if *middle { 5. } else { 8. })
+        .min_by(|(a, _, _), (b, _, _)| p.distance(*a).total_cmp(&p.distance(*b)))
+        .map(|(_, i, m)| (i, m))
+}
+fn selected_layer_outline(f: &mut Frame, fit: Fit, layer: &Layer, color: Color) {
+    if !layer.visible {
+        return;
+    }
+    let (x, y, w, h) = layer.bounds();
+    let a = fit.point((x, y));
+    let b = fit.point((x + w, y + h));
+    let rect = Rectangle::new(
+        Point::new(a.x - 3., a.y - 3.),
+        Size::new((b.x - a.x + 6.).max(6.), (b.y - a.y + 6.).max(6.)),
+    );
+    if matches!(layer.kind, AnnotationKind::Line | AnnotationKind::Arrow) && !layer.locked {
+        for (q, index, middle) in path_control_points(fit, layer) {
+            let shape = if middle {
+                Path::circle(q, 3.5)
+            } else if index == 0
+                || matches!(&layer.geometry,LayerGeometry::Path(p) if index+1==p.len())
+            {
+                Path::circle(q, 5.)
+            } else {
+                Path::new(|p| {
+                    p.move_to(Point::new(q.x, q.y - 6.));
+                    p.line_to(Point::new(q.x + 6., q.y));
+                    p.line_to(Point::new(q.x, q.y + 6.));
+                    p.line_to(Point::new(q.x - 6., q.y));
+                    p.close();
+                })
+            };
+            f.fill(
+                &shape,
+                if middle {
+                    Color::WHITE.scale_alpha(0.7)
+                } else {
+                    color
+                },
+            );
+            f.stroke(
+                &shape,
+                Stroke::default().with_width(1.).with_color(Color::WHITE),
+            );
+        }
+    } else {
+        f.stroke(
+            &Path::rectangle(rect.position(), rect.size()),
+            Stroke {
+                line_dash: canvas::LineDash {
+                    segments: &[5., 4.],
+                    offset: 0,
+                },
+                ..Stroke::default().with_width(1.2).with_color(color)
+            },
+        );
+    }
+}
+fn paint_arrow_cap(
+    f: &mut Frame,
+    at: Point,
+    from: Point,
+    cap: Cap,
+    stroke_width: f32,
+    color: Color,
+) {
+    let dx = at.x - from.x;
+    let dy = at.y - from.y;
+    let length = dx.hypot(dy);
+    if length <= 0.01 {
+        return;
+    }
+    let (ux, uy) = (dx / length, dy / length);
+    let line = Stroke::default()
+        .with_color(color)
+        .with_width(stroke_width)
+        .with_line_cap(canvas::LineCap::Round)
+        .with_line_join(canvas::LineJoin::Round);
+    match cap {
+        Cap::None => {}
+        Cap::Dot => f.fill(&Path::circle(at, (stroke_width * 1.5).max(2.)), color),
+        Cap::Bar => {
+            let half = (stroke_width * 2.).max(4.);
+            f.stroke(
+                &Path::line(
+                    Point::new(at.x - uy * half, at.y + ux * half),
+                    Point::new(at.x + uy * half, at.y - ux * half),
+                ),
+                line,
+            );
+        }
+        Cap::Arrow => {
+            let length = (stroke_width * 4.).max(8.);
+            let spread = length * 0.5;
+            let back = length * 0.866;
+            f.stroke(
+                &Path::new(|p| {
+                    p.move_to(Point::new(
+                        at.x - ux * back - uy * spread,
+                        at.y - uy * back + ux * spread,
+                    ));
+                    p.line_to(at);
+                    p.line_to(Point::new(
+                        at.x - ux * back + uy * spread,
+                        at.y - uy * back - ux * spread,
+                    ));
+                }),
+                line,
+            );
+        }
+    }
+}
+fn transient(
+    f: &mut Frame,
+    fit: Fit,
+    geom: &LayerGeometry,
+    kind: AnnotationKind,
+    style: Style,
+    active: Rectangle,
+) {
+    let [red, green, blue, alpha] = style.color;
+    let color = Color::from_rgba8(red, green, blue, alpha as f32 / 255.);
+    let sw = (style.stroke * fit.logical_scale()).max(0.65);
+    match geom {
+        LayerGeometry::Path(points) => {
+            let points = points.iter().map(|&p| fit.point(p)).collect::<Vec<_>>();
+            let Some(&first) = points.first() else {
+                return;
+            };
+            if points.len() == 1 {
+                f.fill(&Path::circle(first, sw / 2.), color);
+                return;
+            }
+            let path = Path::new(|p| {
+                p.move_to(first);
+                for &q in &points[1..] {
+                    p.line_to(q);
+                }
+            });
+            let dash = [sw * 2., sw * 3.];
+            let line = Stroke {
+                line_dash: canvas::LineDash {
+                    segments: if style.dashed { &dash } else { &[] },
+                    offset: 0,
+                },
+                ..Stroke::default()
+                    .with_color(color)
+                    .with_width(sw)
+                    .with_line_cap(canvas::LineCap::Round)
+                    .with_line_join(canvas::LineJoin::Round)
+            };
+            f.stroke(&path, line);
+            if matches!(kind, AnnotationKind::Line | AnnotationKind::Arrow) {
+                paint_arrow_cap(f, first, points[1], style.start, sw, color);
+                let end = if kind == AnnotationKind::Arrow && style.end == Cap::None {
+                    Cap::Arrow
+                } else {
+                    style.end
+                };
+                paint_arrow_cap(
+                    f,
+                    *points.last().unwrap(),
+                    points[points.len() - 2],
+                    end,
+                    sw,
+                    color,
+                );
+            }
+        }
+        LayerGeometry::Box(r) => {
+            let Some(z) = fit.project(*r) else {
+                return;
+            };
+            match kind {
+                AnnotationKind::Redact => f.fill_rectangle(z.position(), z.size(), REDACT),
+                AnnotationKind::Highlight => {
+                    f.fill_rectangle(z.position(), z.size(), color.scale_alpha(0.3))
+                }
+                AnnotationKind::Rectangle => f.stroke(
+                    &Path::rectangle(z.position(), z.size()),
+                    Stroke::default().with_color(color).with_width(sw),
+                ),
+                AnnotationKind::Ellipse => {
+                    let path = Path::new(|p| {
+                        for n in 0..=64 {
+                            let angle = n as f32 * std::f32::consts::TAU / 64.;
+                            let q = Point::new(
+                                z.center_x() + z.width / 2. * angle.cos(),
+                                z.center_y() + z.height / 2. * angle.sin(),
+                            );
+                            if n == 0 {
+                                p.move_to(q);
+                            } else {
+                                p.line_to(q);
+                            }
+                        }
+                        p.close();
+                    });
+                    f.stroke(&path, Stroke::default().with_color(color).with_width(sw));
+                }
+                AnnotationKind::Spotlight => {
+                    let shade = Color::BLACK.scale_alpha(0.55);
+                    for rect in [
+                        Rectangle::new(
+                            active.position(),
+                            Size::new(active.width, (z.y - active.y).max(0.)),
+                        ),
+                        Rectangle::new(
+                            Point::new(active.x, z.y + z.height),
+                            Size::new(
+                                active.width,
+                                (active.y + active.height - z.y - z.height).max(0.),
+                            ),
+                        ),
+                        Rectangle::new(
+                            Point::new(active.x, z.y),
+                            Size::new((z.x - active.x).max(0.), z.height),
+                        ),
+                        Rectangle::new(
+                            Point::new(z.x + z.width, z.y),
+                            Size::new((active.x + active.width - z.x - z.width).max(0.), z.height),
+                        ),
+                    ] {
+                        if rect.width > 0. && rect.height > 0. {
+                            f.fill_rectangle(rect.position(), rect.size(), shade);
+                        }
+                    }
+                }
+                _ => {} // Pixelation is committed by the shared compositor on release.
+            }
+            if matches!(
+                kind,
+                AnnotationKind::Blur | AnnotationKind::Redact | AnnotationKind::Spotlight
+            ) {
+                outline(f, z, false);
+            }
+        }
+        LayerGeometry::Text { .. } | LayerGeometry::Step { .. } => {}
     }
 }
 fn shade(f: &mut Frame, b: Size, r: Rectangle) {
@@ -500,12 +1057,13 @@ impl canvas::Program<Message> for Marks<'_> {
         cur: mouse::Cursor,
     ) -> Option<Action<Message>> {
         if s.drag
+            .as_ref()
             .is_some_and(|d| d.epoch != self.epoch || !self.enabled)
         {
             s.drag = None;
         }
         let fit = Fit::new(b.size(), original(self.doc))?;
-        let c = self.doc.crop_bounds();
+        let crop = self.doc.crop_bounds();
         match e {
             Event::Window(
                 window::Event::Unfocused | window::Event::Resized(_) | window::Event::Rescaled(_),
@@ -516,36 +1074,102 @@ impl canvas::Program<Message> for Marks<'_> {
             }) => s.drag.take().map(|_| Action::request_redraw()),
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.enabled => {
                 let p = cur.position_in(b)?;
-                let active = fit.project(c)?;
+                let active = fit.project(crop)?;
                 let h = handle_at(active, p);
                 if h.is_none() && (!fit.near(p) || (self.tool != Tool::Crop && !active.contains(p)))
                 {
                     return None;
                 }
+                let mode = if let Some(h) = h {
+                    Mode::Frame(Some(h))
+                } else if self.tool == Tool::Crop {
+                    Mode::Frame(None)
+                } else if self.tool == Tool::Select {
+                    if let Some((id, i, m)) = self.selected_layer.and_then(|id| {
+                        self.doc
+                            .layer(id)
+                            .and_then(|l| path_handle_at(fit, l, p).map(|(i, m)| (id, i, m)))
+                    }) {
+                        Mode::PathPoint(id, i, m)
+                    } else if let Some(id) = self.doc.hit_layer(fit.source_point(p, crop)) {
+                        if self.doc.layer(id).is_some_and(|l| !l.locked && l.visible) {
+                            Mode::Move(id)
+                        } else {
+                            Mode::Pick(Some(id))
+                        }
+                    } else {
+                        Mode::Frame(None)
+                    }
+                } else {
+                    Mode::Draw
+                };
+                let points = if self.tool == Tool::Brush && matches!(mode, Mode::Draw) {
+                    vec![fit.source_point(p, crop)]
+                } else {
+                    Vec::new()
+                };
                 s.drag = Some(Drag {
                     epoch: self.epoch,
                     origin: p,
                     end: p,
-                    handle: h,
+                    mode,
+                    points,
                 });
                 Some(Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if s.drag.is_some() => {
-                s.drag.as_mut()?.end = Point::new(position.x - b.x, position.y - b.y);
+                let d = s.drag.as_mut()?;
+                d.end = Point::new(position.x - b.x, position.y - b.y);
+                if self.tool == Tool::Brush
+                    && matches!(d.mode, Mode::Draw)
+                    && d.points.len() < MAX_STROKE_POINTS
+                {
+                    let p = fit.source_point(d.end, crop);
+                    // Event positions can repeat under high-rate mice. Coalesce only
+                    // exact duplicates; the committed path still contains each sample.
+                    if d.points.last() != Some(&p) {
+                        d.points.push(p);
+                    }
+                }
                 Some(Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 let mut d = s.drag.take()?;
                 d.end = cur.position_from(b.position()).unwrap_or(d.end);
-                Some(
-                    dragged(fit, d, c, self.tool)
-                        .map_or_else(Action::request_redraw, |rect| {
-                            Action::publish(if d.handle.is_some() {
-                                Message::ResizeFrame(self.epoch, rect)
+                let message = match d.mode {
+                    Mode::Frame(Some(_)) => frame_geometry(fit, &d, crop, self.tool)
+                        .map(|r| Message::ResizeFrame(self.epoch, r)),
+                    Mode::Frame(None) if self.tool == Tool::Select && !d.moved() => {
+                        Some(Message::PickLayer(self.epoch, None))
+                    }
+                    Mode::Frame(None) => frame_geometry(fit, &d, crop, self.tool)
+                        .map(|r| Message::Apply(self.epoch, self.tool, r)),
+                    Mode::Pick(id) => Some(Message::PickLayer(self.epoch, id)),
+                    Mode::Move(id) | Mode::PathPoint(id, _, _) => self
+                        .doc
+                        .layer(id)
+                        .and_then(|l| layer_geometry(fit, &d, l))
+                        .map(|g| Message::MoveLayerGeometry(self.epoch, id, g))
+                        .or_else(|| Some(Message::PickLayer(self.epoch, Some(id)))),
+                    Mode::Draw if self.tool == Tool::Text => Some(Message::TextAt(
+                        self.epoch,
+                        fit.source_point(d.origin, crop),
+                    )),
+                    Mode::Draw if self.tool == Tool::Redact => {
+                        annotation_geometry(fit, &d, crop, self.tool).and_then(|g| {
+                            if let LayerGeometry::Box(r) = g {
+                                Some(Message::Apply(self.epoch, self.tool, r))
                             } else {
-                                Message::Apply(self.epoch, self.tool, rect)
-                            })
+                                None
+                            }
                         })
+                    }
+                    Mode::Draw => annotation_geometry(fit, &d, crop, self.tool)
+                        .map(|g| Message::Annotate(self.epoch, self.tool, g)),
+                };
+                Some(
+                    message
+                        .map_or_else(Action::request_redraw, Action::publish)
                         .and_capture(),
                 )
             }
@@ -556,7 +1180,7 @@ impl canvas::Program<Message> for Marks<'_> {
         &self,
         s: &Gesture,
         r: &Renderer,
-        _: &Theme,
+        theme: &Theme,
         b: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
@@ -564,31 +1188,54 @@ impl canvas::Program<Message> for Marks<'_> {
             return vec![];
         };
         let crop = self.doc.crop_bounds();
-        let marks = self.cache.draw(r, b.size(), |f| {
-            for p in self.doc.redactions() {
-                if let Some(z) = fit.project(p) {
-                    f.fill_rectangle(z.position(), z.size(), REDACT);
+        let drag = s
+            .drag
+            .as_ref()
+            .filter(|d| d.epoch == self.epoch && self.enabled);
+        let active = drag
+            .and_then(|d| frame_geometry(fit, d, crop, self.tool))
+            .unwrap_or(crop);
+        // Static annotations are composited by RasterState, never by a second
+        // geometry pass. Keep the existing cache field for the editor contract.
+        let _ = &self.cache;
+        let mut frame = Frame::new(r, b.size());
+        if let Some(z) = fit.project(crop) {
+            if let Some(d) = drag
+                && matches!(d.mode, Mode::Draw)
+            {
+                if let (Some(kind), Some(geom)) = (
+                    self.tool.kind(),
+                    annotation_geometry(fit, d, crop, self.tool),
+                ) {
+                    frame.with_clip(z, |f| transient(f, fit, &geom, kind, self.style, z));
                 }
             }
-        });
-        let drag = s.drag.filter(|d| d.epoch == self.epoch && self.enabled);
-        let selection = drag.and_then(|d| dragged(fit, d, crop, self.tool));
-        let drawing_mark = self.tool == Tool::Redact && !drag.is_some_and(|d| d.handle.is_some());
-        let active = if !drawing_mark {
-            selection.unwrap_or(crop)
-        } else {
-            crop
-        };
-        let mut frame = Frame::new(r, b.size());
+        }
         if let Some(z) = fit.project(active) {
             shade(&mut frame, b.size(), z);
             outline(&mut frame, z, true);
         }
-        if drawing_mark && let Some(z) = selection.and_then(|a| fit.project(a)) {
-            frame.fill_rectangle(z.position(), z.size(), REDACT);
-            outline(&mut frame, z, false);
+        if let Some(d) = drag {
+            if let Mode::Move(id) | Mode::PathPoint(id, _, _) = d.mode {
+                if let Some(layer) = self.doc.layer(id) {
+                    if let Some(g) = layer_geometry(fit, d, layer) {
+                        // The old committed layer stays visible until release. A
+                        // live destination outline is shown while dragging; do not
+                        // temporarily reveal pixels under a solid privacy mask.
+                        let mut candidate = (*layer).clone();
+                        candidate.geometry = g;
+                        selected_layer_outline(&mut frame, fit, &candidate, tokens(theme).accent);
+                        return vec![frame.into_geometry()];
+                    }
+                }
+            }
         }
-        vec![marks, frame.into_geometry()]
+        if self.tool == Tool::Select && !drag.is_some_and(|d| matches!(d.mode, Mode::Frame(_))) {
+            if let Some(layer) = self.selected_layer.and_then(|id| self.doc.layer(id)) {
+                selected_layer_outline(&mut frame, fit, layer, tokens(theme).accent);
+            }
+        }
+        vec![frame.into_geometry()]
     }
     fn mouse_interaction(
         &self,
@@ -604,11 +1251,11 @@ impl canvas::Program<Message> for Marks<'_> {
         };
         if !self.enabled {
             return Default::default();
+        }
+        let Some(active) = f.project(self.doc.crop_bounds()) else {
+            return Default::default();
         };
-        if let Some(h) = f
-            .project(self.doc.crop_bounds())
-            .and_then(|z| handle_at(z, p))
-        {
+        if let Some(h) = handle_at(active, p) {
             return match h {
                 (0, _) => mouse::Interaction::ResizingVertically,
                 (_, 0) => mouse::Interaction::ResizingHorizontally,
@@ -616,12 +1263,30 @@ impl canvas::Program<Message> for Marks<'_> {
                 _ => mouse::Interaction::ResizingDiagonallyUp,
             };
         }
-        let active = f
-            .project(self.doc.crop_bounds())
-            .is_some_and(|r| r.contains(p));
-        if self.tool == Tool::Select && active {
-            mouse::Interaction::Move
-        } else if (self.tool == Tool::Crop && f.near(p)) || (self.tool == Tool::Redact && active) {
+        if self.tool == Tool::Select && active.contains(p) {
+            if self
+                .selected_layer
+                .and_then(|id| self.doc.layer(id))
+                .is_some_and(|l| path_handle_at(f, l, p).is_some())
+            {
+                return mouse::Interaction::Move;
+            }
+            return if self
+                .doc
+                .hit_layer(f.source_point(p, self.doc.crop_bounds()))
+                .and_then(|id| self.doc.layer(id))
+                .is_some_and(|l| l.locked)
+            {
+                mouse::Interaction::Pointer
+            } else {
+                mouse::Interaction::Move
+            };
+        }
+        if self.tool == Tool::Text && active.contains(p) {
+            mouse::Interaction::Text
+        } else if (self.tool == Tool::Crop && f.near(p))
+            || (self.tool != Tool::Select && active.contains(p))
+        {
             mouse::Interaction::Crosshair
         } else {
             Default::default()

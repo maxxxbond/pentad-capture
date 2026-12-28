@@ -67,6 +67,31 @@ impl ClipboardOwner {
     }
 }
 
+impl ClipboardOwner {
+    /// Explicit copy from a reviewed QR or OCR result. Acquisition never calls this itself.
+    pub fn copy_text(&mut self, text: String) -> Result<(), String> {
+        if text.len() > 1024 * 1024 {
+            return Err("The selected text exceeds clipboard limits".into());
+        }
+        let clipboard = match &mut self.0 {
+            Some(current) => current,
+            None => self.0.insert(
+                arboard::Clipboard::new().map_err(|e| format!("Clipboard unavailable: {e}"))?,
+            ),
+        };
+        clipboard
+            .set_text(text)
+            .map_err(|e| format!("Could not copy the selected text: {e}"))
+    }
+}
+
+mod services;
+#[cfg(feature = "gui")]
+pub(crate) use services::local_render_lease;
+pub use services::{
+    QrCode, ToolCapabilities, display_decoded_text, recognize_text, scan_qr, tool_capabilities,
+};
+
 /// Separate owner/acceptance policy from the platform IO so that tests do not have to read or
 /// disturb the user's clipboard. On rejection, keep any prior owner alive and propagate failure.
 fn publish_rgba<C, E: fmt::Display>(

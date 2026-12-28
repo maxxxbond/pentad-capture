@@ -6,9 +6,11 @@ is the current Pentad Shell screenshot editor (floating icon dock and crop
 selection), not the older standalone Qt toolbar layout. This experiment is a
 separate executable and does not replace
 `pentad-capture`, register shortcuts, install packages, or modify the desktop.
-The first milestone is **open/capture → crop or solid redact → copy or save**.
-The remainder of the Qt feature set is deliberately not represented as working
-in the Rust editor yet.
+The initial crop/redact/copy/save milestone has been expanded to the **11
+annotation modes and non-destructive layer editing**, including contextual style
+controls, direct layer reordering and local QR/OCR/Pin actions. The native
+editor remains experimental: inspect the [parity checklist](RUST-ICED-PARITY.md)
+for exact capabilities, remaining items and release gates.
 
 ## Build and run
 
@@ -37,9 +39,15 @@ An explicit local file dialog uses the native platform's normal mechanism.
 
 ![Right-edge dock](screenshots/iced-side-dock.png)
 
+![Real annotations and layer panel](screenshots/iced-layers.png)
+
+![Compact tool picker](screenshots/iced-tool-picker.png)
+
+![Selected layer inspector](screenshots/iced-inspector.png)
+
 These are rendered by the production iced widgets against a synthetic source image,
 not design mockups. The selection has eight resize handles and the floating dock
-can be moved to any edge. Only functional controls in the first milestone are shown. The polished native
+can be moved to any edge. The full tool rail and compact More picker expose functional controls. The polished native
 symbols use one 24-unit optical grid and consistent, lighter 1.65-unit stroke weight, state-aware
 ink, a distinctly filled Copy action and standard Shell timing for delayed hints.
 The 320–1080-point layouts, enabled/disabled states and both palettes are tested.
@@ -49,31 +57,44 @@ SVG placement is snapped to the physical-pixel grid before rendering (the CPU
 backend previously truncated a fractional dock origin, shifting icons up/left).
 The real widget proof computes the contrast-weighted ink centroid, including
 pending, at 320/380/620/1080 logical points, dark/light and 1/1.25/1.5/2×.
-Across 352 samples the maximum radial offset was 0.64 logical pixels, see
-[raw optical measurements](benchmarks/iced-optical-centres.json). The test
+The previous 11-glyph thin set had 352 samples and maximum radial offset of 0.64 logical pixels; see
+[raw optical measurements](benchmarks/iced-optical-centres.json). The expanded rail is covered by [its own 448 native ink measurements](benchmarks/iced-full-optical-centres.json), maximum radial offset 0.73 logical px. The test
 threshold allows unavoidable pixel quantization, not merely centered SVG boxes. Escape cancels an active drag and restores the
 prior dock; editor shortcuts cannot modify or export behind the capture menu.
 
 ## Architecture
 
-- `document.rs`: one shared decoded source raster; source-relative, half-open,
-  bounded pixel rectangles; undo/redo as operations rather than full image
-  snapshots. Opaque solid redaction is deliberately distinct from blur. PNG
-  output is rendered from the full-size source, clipped to the selected crop;
-  the original remains unchanged and new files never overwrite existing files.
+- `document.rs`, `annotation.rs` and `composite.rs`: one shared immutable decoded
+  source raster, stable ordered layers and bounded history of shared metadata, not
+  full image snapshots. Source-relative crop and all 11 annotation types, layer
+  visibility/lock/rename/reorder/delete and geometry/style editing. Export/preview
+  share the native compositor; earlier crop/redact/alpha paths retain exact Cairo
+  golden coverage, while new antialiased vectors/text use tiny-skia and cosmic-text.
+  Solid redaction is distinct from pixelation. Source-sampling pixelation cannot
+  mix pixels from outside the rendered crop or from beneath visible solid masks
+  into neighboring visible pixels; paired-secret tests check byte invariance.
+  The original remains unchanged; Save does not overwrite existing files.
 - `ui.rs` / `ui/`: production iced editor using the existing Geist font and
   Capture icons under their existing license notices. The fitted source image, selection frame, floating dock and edit/gesture overlays
   are separate from export rendering. At a known 1× native scale, a single
   fit-sized premultiplied-alpha-aware preview (at most 4,194,304 samples) is
   cached by source identity and size; dragging does not repeat 4K CPU resampling.
   Unknown or fractional/higher scale uses the established full-resolution
-  preview path. Source geometry and exact full-size export remain unchanged. Viewport
+  path for an unannotated source. Committed layered previews are bounded and cached
+  by source identity, revision and viewport. Dragging shows transient geometry
+  without recompositing the complete screenshot for every pointer position; a
+  moved layer is outlined until release and pixelation commits on release. Source
+  geometry and full-size export remain unchanged. Viewport
   points map to original-image pixel coordinates, not screen coordinates.
 - `platform.rs`: capture and clipboard are separate from editor logic. Linux
   acquisition uses the desktop Screenshot Portal chooser, or explicit local
   grim/slurp modes only when their prerequisites are detected. Failures,
   cancellations and denials are not silently retried by a different backend.
   The editor remains usable with existing PNGs when capture is unavailable.
+  Optional ZBar QR scan and compatible Pentad Tools/Tesseract OCR consume only
+  a private temporary edited image, on explicit request. Results are not opened
+  or copied automatically. Pin is a bounded immutable edited snapshot in a
+  separate native window; always-on-top depends on the compositor.
 
 A successful copy means the platform clipboard accepted the edited output;
 actual ownership and persistence are compositor/clipboard-manager dependent.
@@ -166,6 +187,33 @@ a fresh full-window buffer and converts it to RGBA each time; native compositor
 presentation, fractional-DPI latency, GPU results and real clipboard transfer
 are not established. The original source raster and pixel-exact export are unchanged.
 
+## Initial layered 4K core smoke benchmark
+
+Opt-in `native/iced-editor/tests/layer_bench.rs` uses the same synthetic 4K source,
+11 visible annotation types, 3648 × 2052 crop, and a 1080 × 608 preview. One
+optimized process pinned to CPU 8: open 41.7 ms, adding the 11 layers 0.006 ms,
+first preview 26.6 ms, median of seven warm previews 19.0 ms, median of three
+full RGBA renders 63.8 ms, PNG 104.0 ms, process peak RSS 69.0 MiB. This is a
+core-only smoke result, not a paired Qt comparison for this more complex scene.
+
+## Full toolbar regression measurement
+
+The complete annotation editor was measured on the same plain crop-drag 4K scene
+with the thin-editor build as the protocol-matched baseline. Five fresh processes
+per contender, rotated on the same pinned CPU. These results do not describe
+layered presentation latency; the layered core smoke benchmark is separate.
+
+| Metric (median) | Qt RC1 | Thin prototype | Full Rust/iced editor |
+| --- | ---: | ---: | ---: |
+| Process → first offscreen RGBA | 675.9 ms | 119.7 ms | 111.8 ms |
+| Peak process RSS | 189.0 MiB | 52.0 MiB | 52.5 MiB |
+| Pointer dispatch + full RGBA repaint/readback | 7.73 ms | 14.27 ms | 14.07 ms |
+
+See the [raw checksummed samples](benchmarks/iced-gui-4k-full-editor.json).
+Adding the full dock did not measurably slow this paired CPU-crop scenario;
+Qt remains faster at full offscreen repaint/readback. Native compositor latency
+is still not established.
+
 ## Validation and release gate
 
 Run tests separately, with the GUI proof harness opt-in:
@@ -176,10 +224,13 @@ cargo test --locked --no-default-features --features platform
 cargo test --locked --features proof
 ```
 
-The final local optimized test run passed 37 tests (including 11 actual UI proof
-groups), zero failures; two host integrations and two opt-in benchmarks were
-ignored by default. Hosted CI must still establish private D-Bus/X11 fixture
-results, and live compositor capture remains to be tested.
+The final local optimized run passed 56 tests (including 16 actual UI proof
+groups) with zero failures and seven intentional opt-in skips. Two additionally
+executed real local QR and OCR tests passed (actual ZBar and Pentad Tools with
+Tesseract on synthetic cropped/redacted inputs). Two host integrations and three
+opt-in benchmarks are not part of the ordinary test run. Previous thin-editor
+CI passed private D-Bus and Xvfb clipboard checks; the new layer/service revision
+still needs its own hosted CI and physical compositor validation.
 
 The Cairo comparison uses the current implementation as the pixel oracle, not
 a new approximation. Compare the same synthetic 4K scene, exact edits and output
@@ -189,8 +240,11 @@ an OS clipboard round trip. Before making this the normal Capture executable:
 
 1. Pass physical capture and paste tests on the Linux matrix above, including
    cancellation/denial, delayed requests, missing dependencies and mixed DPI.
-2. Port and verify the remaining annotation tools, QR/OCR, pinning and existing
-   workflow/accessibility behavior. Keep the Qt reference until parity holds.
+2. Verify fully native Pin/paste and remaining workflow parity (zoom/pan,
+   independent layer-card placement, capture countdown and any required Shell
+   integration). The opt-in QR/OCR real-helper tests passed locally on synthetic
+   edited inputs; the native UI proof uses controlled results, not real compositor
+   or clipboard services. Keep the Qt reference until parity holds.
 3. Review the locked third-party licenses and reproducible packages, validate
    signed native and Flatpak artifacts, and add separate platform adapters and
    tests before advertising Windows/macOS support.

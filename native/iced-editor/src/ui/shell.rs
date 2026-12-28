@@ -57,6 +57,7 @@ struct Layout {
     divide: f32,
     hint: tooltip::Position,
     scale: f32,
+    full: bool,
 }
 impl Layout {
     fn new(size: Size, active: iced::Rectangle, dock: Option<Dock>, scale: f32) -> Self {
@@ -89,7 +90,10 @@ impl Layout {
         } else {
             (28., 4., 10., 0., 1.)
         };
-        let length = 2. * pad + 10. * cell + grip + 3. * divide + 13. * gap;
+        let full = span >= 835.;
+        let (actions, dividers) = if full { (22., 4.) } else { (10., 3.) };
+        let length =
+            2. * pad + actions * cell + grip + dividers * divide + (actions + dividers) * gap;
         let thick = 2. * pad + cell;
         let (w, h) = if hor {
             (length, thick)
@@ -144,6 +148,7 @@ impl Layout {
             r,
             hint,
             scale,
+            full,
             horizontal: hor,
             cell,
             pad,
@@ -254,9 +259,9 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
         }
     };
     let doc = e.doc.as_ref().unwrap();
-    let v = vec![
-        grip(l, e.dragging_dock, edit),
-        chip(
+    let mut v = vec![grip(l, e.dragging_dock, edit)];
+    if l.full {
+        v.push(chip(
             Icon::Open,
             "Open PNG",
             if e.busy == Some(Busy::Opening) {
@@ -266,8 +271,8 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
             },
             available.then_some(Message::Open),
             l,
-        ),
-        chip(
+        ));
+        v.push(chip(
             Icon::Capture,
             "New screenshot",
             if e.capture_menu {
@@ -277,75 +282,125 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
             },
             available.then_some(Message::ToggleCapture),
             l,
-        ),
-        divider(l),
-        chip(
-            Icon::Select,
-            "Move selection (V)",
-            sel(Tool::Select),
-            edit.then_some(Message::Select(Tool::Select)),
+        ));
+        v.push(chip(
+            Icon::More,
+            "Image actions",
+            if e.tools_open {
+                Role::Selected
+            } else {
+                Role::Plain
+            },
+            edit.then_some(Message::ToggleTools),
             l,
-        ),
-        chip(
-            Icon::Crop,
-            "Crop (C)",
-            sel(Tool::Crop),
-            edit.then_some(Message::Select(Tool::Crop)),
-            l,
-        ),
-        chip(
+        ));
+        v.push(divider(l));
+    }
+    v.push(chip(
+        Icon::Select,
+        "Select / move (V)",
+        sel(Tool::Select),
+        edit.then_some(Message::Select(Tool::Select)),
+        l,
+    ));
+    v.push(chip(
+        Icon::Crop,
+        "Crop (C)",
+        sel(Tool::Crop),
+        edit.then_some(Message::Select(Tool::Crop)),
+        l,
+    ));
+    if l.full {
+        v.push(divider(l));
+        for t in layers::DRAW_TOOLS {
+            let (i, label) = layers::descriptor(t);
+            v.push(chip(
+                i,
+                label,
+                sel(t),
+                edit.then_some(Message::Select(t)),
+                l,
+            ));
+        }
+    } else {
+        v.push(chip(
             Icon::Redact,
             "Redact (R)",
             sel(Tool::Redact),
             edit.then_some(Message::Select(Tool::Redact)),
             l,
-        ),
-        divider(l),
-        chip(
-            Icon::Undo,
-            "Undo",
-            Role::Plain,
-            (doc.can_undo() && edit).then_some(Message::Undo),
-            l,
-        ),
-        chip(
-            Icon::Redo,
-            "Redo",
-            Role::Plain,
-            (doc.can_redo() && edit).then_some(Message::Redo),
-            l,
-        ),
-        divider(l),
-        chip(
-            Icon::Save,
-            "Save as PNG",
-            if e.busy == Some(Busy::Saving) {
-                Role::Working
+        ));
+        v.push(chip(
+            Icon::More,
+            "Drawing tools and capture",
+            if e.tools_open || !matches!(e.tool, Tool::Select | Tool::Crop | Tool::Redact) {
+                Role::Selected
             } else {
                 Role::Plain
             },
-            edit.then_some(Message::Save),
+            edit.then_some(Message::ToggleTools),
             l,
-        ),
-        chip(
-            Icon::Copy,
-            "Copy image",
-            if e.busy == Some(Busy::Copying) {
-                Role::Working
-            } else {
-                Role::Primary
-            },
-            edit.then_some(Message::Copy),
-            l,
-        ),
-        chip(
-            Icon::Close,
-            "Close",
-            Role::Plain,
-            available.then_some(Message::Close),
-            l,
-        ),
-    ];
+        ));
+    }
+    v.push(divider(l));
+    v.push(chip(
+        Icon::Layers,
+        "Layers",
+        if e.layers_open && !e.tools_open {
+            Role::Selected
+        } else {
+            Role::Plain
+        },
+        edit.then_some(Message::ToggleLayers),
+        l,
+    ));
+    if !l.full {
+        v.push(divider(l));
+    }
+    v.push(chip(
+        Icon::Undo,
+        "Undo",
+        Role::Plain,
+        (doc.can_undo() && edit).then_some(Message::Undo),
+        l,
+    ));
+    v.push(chip(
+        Icon::Redo,
+        "Redo",
+        Role::Plain,
+        (doc.can_redo() && edit).then_some(Message::Redo),
+        l,
+    ));
+    v.push(divider(l));
+    v.push(chip(
+        Icon::Save,
+        "Save as PNG",
+        if e.busy == Some(Busy::Saving) {
+            Role::Working
+        } else {
+            Role::Plain
+        },
+        edit.then_some(Message::Save),
+        l,
+    ));
+    v.push(chip(
+        Icon::Copy,
+        "Copy image",
+        if e.busy == Some(Busy::Copying) {
+            Role::Working
+        } else {
+            Role::Primary
+        },
+        edit.then_some(Message::Copy),
+        l,
+    ));
+    v.push(chip(
+        Icon::Close,
+        "Close",
+        Role::Plain,
+        available.then_some(Message::Close),
+        l,
+    ));
     let strip: Element<'_, Message> = if l.horizontal {
         Row::with_children(v)
             .spacing(l.gap)
@@ -396,7 +451,9 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
             cache: &e.cache,
             epoch: e.epoch,
             tool: e.tool,
-            enabled: e.editable() && !e.capture_menu && !e.dragging_dock,
+            selected_layer: e.selected_layer,
+            style: e.active_style(),
+            enabled: e.editable() && !e.capture_menu && !e.dragging_dock && !e.tools_open,
         })
         .width(Length::Fill)
         .height(Length::Fill);
@@ -406,7 +463,72 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
             .id("capture-viewport")
             .style(style);
         let l = Layout::new(size, surface::selection(size, d), e.dock, e.preview_scale);
-        stack![canvas, pin(dock(e, l)).position(l.r.position())]
+        let mut scene = stack![canvas, pin(dock(e, l)).position(l.r.position())];
+        let active = surface::selection(size, d);
+        let clamp = |x: f32, y: f32, w: f32, h: f32| {
+            Point::new(
+                x.clamp(8., (size.width - w - 8.).max(8.)),
+                y.clamp(8., (size.height - h - 8.).max(8.)),
+            )
+        };
+        let adjacent = |w: f32, h: f32| {
+            let r = l.r;
+            if l.horizontal {
+                let x = r.center_x() - w / 2.;
+                let y = if r.y >= h + 16. {
+                    r.y - h - 8.
+                } else {
+                    r.y + r.height + 8.
+                };
+                clamp(x, y, w, h)
+            } else {
+                let x = if r.x >= w + 16. {
+                    r.x - w - 8.
+                } else {
+                    r.x + r.width + 8.
+                };
+                clamp(x, r.center_y() - h / 2., w, h)
+            }
+        };
+        if !e.capture_menu && e.pending.is_none() && e.edit_dialog.is_none() && e.busy.is_none() {
+            if e.tools_open {
+                let (w, h) = layers::tool_panel_size(e, l.full);
+                scene = scene.push(pin(layers::tools_panel(e, l.full)).position(adjacent(w, h)));
+            } else {
+                if let Some((w, h)) = layers::inspector_size(e)
+                    && let Some(view) = layers::inspector_panel(e)
+                {
+                    let p = adjacent(w, h);
+                    scene = scene.push(pin(view).position(p));
+                }
+                if e.layers_open {
+                    let (w, h) = layers::panel_size(e);
+                    let x = if size.width - (active.x + active.width) >= w + 16. {
+                        active.x + active.width + 8.
+                    } else if active.x >= w + 16. || (!l.horizontal && l.r.x > size.width / 2.) {
+                        (active.x - w - 8.).max(8.)
+                    } else {
+                        size.width - w - 8.
+                    };
+                    let mut p = clamp(x, active.y, w, h);
+                    let bounds = iced::Rectangle::new(p, Size::new(w, h));
+                    if bounds.intersects(&l.r) {
+                        p = clamp(
+                            x,
+                            if l.r.y >= h + 16. {
+                                l.r.y - h - 8.
+                            } else {
+                                l.r.y + l.r.height + 8.
+                            },
+                            w,
+                            h,
+                        );
+                    }
+                    scene = scene.push(pin(layers::layer_panel(e)).position(p));
+                }
+            }
+        }
+        scene
     } else {
         let title = if e.busy == Some(Busy::Opening) {
             "Opening image…"
@@ -490,6 +612,12 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
         ))
         .center(Length::Fill);
         scene = scene.push(overlay);
+    }
+    if let Some(dialog) = layers::input_dialog(e) {
+        scene = scene.push(container(dialog).center(Length::Fill));
+    }
+    if let Some(dialog) = services::view(e) {
+        scene = scene.push(container(dialog).center(Length::Fill));
     }
     scene.width(Length::Fill).height(Length::Fill).into()
 }
