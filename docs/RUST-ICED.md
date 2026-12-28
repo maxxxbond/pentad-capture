@@ -40,7 +40,7 @@ An explicit local file dialog uses the native platform's normal mechanism.
 These are rendered by the production iced widgets against a synthetic source image,
 not design mockups. The selection has eight resize handles and the floating dock
 can be moved to any edge. Only functional controls in the first milestone are shown. The polished native
-symbols use one 24-unit optical grid and consistent stroke weight, state-aware
+symbols use one 24-unit optical grid and consistent, lighter 1.65-unit stroke weight, state-aware
 ink, a distinctly filled Copy action and standard Shell timing for delayed hints.
 The 320–1080-point layouts, enabled/disabled states and both palettes are tested.
 The contrast test applies the Shell's APCA design-token thresholds to the actual
@@ -49,7 +49,7 @@ SVG placement is snapped to the physical-pixel grid before rendering (the CPU
 backend previously truncated a fractional dock origin, shifting icons up/left).
 The real widget proof computes the contrast-weighted ink centroid, including
 pending, at 320/380/620/1080 logical points, dark/light and 1/1.25/1.5/2×.
-Across 352 samples the maximum radial offset was 0.60 logical pixels, see
+Across 352 samples the maximum radial offset was 0.64 logical pixels, see
 [raw optical measurements](benchmarks/iced-optical-centres.json). The test
 threshold allows unavoidable pixel quantization, not merely centered SVG boxes. Escape cancels an active drag and restores the
 prior dock; editor shortcuts cannot modify or export behind the capture menu.
