@@ -44,7 +44,14 @@ symbols use one 24-unit optical grid and consistent stroke weight, state-aware
 ink, a distinctly filled Copy action and standard Shell timing for delayed hints.
 The 320–1080-point layouts, enabled/disabled states and both palettes are tested.
 The contrast test applies the Shell's APCA design-token thresholds to the actual
-button backgrounds and inks. Escape cancels an active drag and restores the
+button backgrounds and inks. Each asymmetric glyph has individual optical offsets;
+SVG placement is snapped to the physical-pixel grid before rendering (the CPU
+backend previously truncated a fractional dock origin, shifting icons up/left).
+The real widget proof computes the contrast-weighted ink centroid, including
+pending, at 320/380/620/1080 logical points, dark/light and 1/1.25/1.5/2×.
+Across 352 samples the maximum radial offset was 0.60 logical pixels, see
+[raw optical measurements](benchmarks/iced-optical-centres.json). The test
+threshold allows unavoidable pixel quantization, not merely centered SVG boxes. Escape cancels an active drag and restores the
 prior dock; editor shortcuts cannot modify or export behind the capture menu.
 
 ## Architecture
@@ -169,7 +176,7 @@ cargo test --locked --no-default-features --features platform
 cargo test --locked --features proof
 ```
 
-The final local optimized test run passed 36 tests (including 10 actual UI proof
+The final local optimized test run passed 37 tests (including 11 actual UI proof
 groups), zero failures; two host integrations and two opt-in benchmarks were
 ignored by default. Hosted CI must still establish private D-Bus/X11 fixture
 results, and live compositor capture remains to be tested.

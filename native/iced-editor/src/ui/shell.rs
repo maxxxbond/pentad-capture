@@ -56,9 +56,10 @@ struct Layout {
     gap: f32,
     divide: f32,
     hint: tooltip::Position,
+    scale: f32,
 }
 impl Layout {
-    fn new(size: Size, active: iced::Rectangle, dock: Option<Dock>) -> Self {
+    fn new(size: Size, active: iced::Rectangle, dock: Option<Dock>, scale: f32) -> Self {
         let room = |edge| match edge {
             Edge::Bottom => size.height - active.y - active.height,
             Edge::Top => active.y,
@@ -142,6 +143,7 @@ impl Layout {
         Self {
             r,
             hint,
+            scale,
             horizontal: hor,
             cell,
             pad,
@@ -164,7 +166,7 @@ fn chip<'a>(
         i
     };
     let icon_size = if l.cell >= 32. { 22 } else { 20 };
-    let b = button(container(button_symbol(art, icon_size)).center(l.cell))
+    let b = button(container(button_symbol(art, icon_size, l.scale)).center(l.cell))
         .width(l.cell)
         .height(l.cell)
         .padding(0)
@@ -403,7 +405,7 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
             .height(Length::Fill)
             .id("capture-viewport")
             .style(style);
-        let l = Layout::new(size, surface::selection(size, d), e.dock);
+        let l = Layout::new(size, surface::selection(size, d), e.dock, e.preview_scale);
         stack![canvas, pin(dock(e, l)).position(l.r.position())]
     } else {
         let title = if e.busy == Some(Busy::Opening) {
@@ -430,7 +432,8 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
                     true,
                     Role::Plain,
                     e.busy.is_none().then_some(Message::Open),
-                    tooltip::Position::Top
+                    tooltip::Position::Top,
+                    e.preview_scale
                 ),
                 action(
                     Icon::Capture,
@@ -439,7 +442,8 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
                     true,
                     Role::Selected,
                     e.busy.is_none().then_some(Message::ToggleCapture),
-                    tooltip::Position::Top
+                    tooltip::Position::Top,
+                    e.preview_scale
                 )
             ]
             .spacing(2),

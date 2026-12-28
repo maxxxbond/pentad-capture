@@ -293,6 +293,130 @@ fn write_if_requested(s: &window::Screenshot, name: &str) {
     out.finish().unwrap();
 }
 
+/// Measure the visible ink, not the widget's geometric center. Restrict samples to
+/// the inner button disc so the pill/selection background cannot fake alignment.
+fn rendered_ink_center(
+    frame: &window::Screenshot,
+    bounds: Rectangle,
+    theme: &Theme,
+    role: appearance::Role,
+    enabled: bool,
+) -> (f64, f64) {
+    use iced::widget::button::Status;
+    let style = appearance::action_style(
+        theme,
+        if enabled {
+            Status::Active
+        } else {
+            Status::Disabled
+        },
+        role,
+        bounds.width / 2.,
+    );
+    let base = appearance::tokens(theme).surface;
+    let bg = match style.background {
+        Some(iced::Background::Color(c)) => appearance::mix(base, c, c.a),
+        _ => base,
+    };
+    let rgb = |c: iced::Color| [c.r as f64 * 255., c.g as f64 * 255., c.b as f64 * 255.];
+    let bg = rgb(bg);
+    let ink = rgb(style.text_color);
+    let delta = std::array::from_fn::<_, 3, _>(|i| ink[i] - bg[i]);
+    let norm = delta.iter().map(|d| d * d).sum::<f64>();
+    let cx = f64::from(bounds.x + bounds.width / 2.);
+    let cy = f64::from(bounds.y + bounds.height / 2.);
+    let scale = f64::from(frame.scale_factor);
+    let radius = f64::from(bounds.width.min(bounds.height) / 2. - 1.25);
+    let mut total = 0.;
+    let mut mx = 0.;
+    let mut my = 0.;
+    for y in ((cy - radius) * scale).floor().max(0.) as u32
+        ..((cy + radius) * scale)
+            .ceil()
+            .min(f64::from(frame.size.height)) as u32
+    {
+        for x in ((cx - radius) * scale).floor().max(0.) as u32
+            ..((cx + radius) * scale)
+                .ceil()
+                .min(f64::from(frame.size.width)) as u32
+        {
+            let dx = (f64::from(x) + 0.5) / scale - cx;
+            let dy = (f64::from(y) + 0.5) / scale - cy;
+            if dx * dx + dy * dy > radius * radius {
+                continue;
+            }
+            let i = (4 * (y * frame.size.width + x)) as usize;
+            let weight = (0..3)
+                .map(|j| (f64::from(frame.rgba[i + j]) - bg[j]) * delta[j])
+                .sum::<f64>()
+                / norm;
+            let weight = weight.clamp(0., 1.);
+            if weight < 0.08 {
+                continue;
+            }
+            total += weight;
+            mx += dx * weight;
+            my += dy * weight;
+        }
+    }
+    assert!(
+        total > 15.,
+        "icon ink is missing or not distinguishable: {total}"
+    );
+    (mx / total, my / total)
+}
+
+#[test]
+fn actual_rail_glyph_ink_is_optically_centered_across_themes_and_dpi() {
+    use appearance::Role;
+    let mut failures = Vec::new();
+    for (width, height) in [(1080, 740), (620, 480), (380, 480), (320, 360)] {
+        let mut e = editor_with_sample(width as f32, height as f32);
+        drag(&mut e, (180.25, 100.25), (1050.75, 590.75), None);
+        click(&mut e, "redact");
+        drag(&mut e, (643.25, 386.25), (764.75, 537.75), None);
+        click(&mut e, "undo");
+        click(&mut e, "select");
+        for theme in [Theme::Dark, Theme::Light] {
+            for scale in [1., 1.25, 1.5, 2.] {
+                e.preview_scale = scale;
+                let mut view = Screen::new(&e);
+                let frame = view.frame(&theme, scale);
+                for name in ACTIONS {
+                    let role = match name {
+                        "select" => Role::Selected,
+                        "copy" => Role::Primary,
+                        _ => Role::Plain,
+                    };
+                    let bounds = view.action(name);
+                    let (x, y) = rendered_ink_center(&frame, bounds, &theme, role, true);
+                    println!("{width}px {theme:?} {scale}× {name}: ({x:.3}, {y:.3})");
+                    if x.abs() > 0.78 || y.abs() > 0.78 {
+                        failures.push(format!(
+                            "{name} ({x:.2},{y:.2}) {width}px {theme:?} {scale}×"
+                        ));
+                    }
+                }
+                drop(view);
+                e.busy = Some(super::Busy::Copying);
+                let mut view = Screen::new(&e);
+                let frame = view.frame(&theme, scale);
+                let bounds = view.action("copy");
+                let (x, y) = rendered_ink_center(&frame, bounds, &theme, Role::Working, false);
+                println!("{width}px {theme:?} {scale}× pending: ({x:.3}, {y:.3})");
+                if x.abs() > 0.78 || y.abs() > 0.78 {
+                    failures.push(format!(
+                        "pending ({x:.2},{y:.2}) {width}px {theme:?} {scale}×"
+                    ));
+                }
+                drop(view);
+                e.busy = None;
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 #[test]
 fn editor_renders_in_both_themes_at_four_widths_no_clipped_controls() {
     for (width, height) in [(1080, 740), (620, 480), (380, 480), (320, 360)] {

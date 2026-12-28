@@ -193,6 +193,7 @@ pub(super) fn action_style(
 struct Symbol {
     handle: svg::Handle,
     size: f32,
+    scale: f32,
 }
 impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Symbol {
     fn size(&self) -> iced::Size<iced::Length> {
@@ -217,7 +218,22 @@ impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Symbol {
         viewport: &iced::Rectangle,
     ) {
         use iced::advanced::svg::{Renderer as _, Svg};
-        let b = layout.bounds();
+        let mut b = layout.bounds();
+        if self.scale.is_finite() && self.scale > 0. {
+            // tiny-skia truncates the physical SVG raster dimensions and origin.
+            // A fractional dock position thus biases *every* glyph up/left.
+            // Snap the actual draw (not the hit target) to the nearest physical
+            // pixel about its center, with a tiny guard against f32 truncation.
+            let scale = self.scale;
+            let px = (b.width * scale).round().max(1.);
+            let py = (b.height * scale).round().max(1.);
+            let cx = (b.x + b.width / 2.) * scale;
+            let cy = (b.y + b.height / 2.) * scale;
+            b.x = ((cx - px / 2.).round() + 0.001) / scale;
+            b.y = ((cy - py / 2.).round() + 0.001) / scale;
+            b.width = (px + 0.001) / scale;
+            b.height = (py + 0.001) / scale;
+        }
         if let Some(clip) = b.intersection(viewport) {
             renderer.draw_svg(
                 Svg::new(self.handle.clone()).color(style.text_color),
@@ -227,10 +243,11 @@ impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Symbol {
         }
     }
 }
-pub(super) fn button_symbol<'a>(kind: Icon, size: u16) -> Element<'a, Message> {
+pub(super) fn button_symbol<'a>(kind: Icon, size: u16, scale: f32) -> Element<'a, Message> {
     Element::new(Symbol {
         handle: kind.glyph(),
         size: f32::from(size),
+        scale,
     })
 }
 
@@ -268,8 +285,9 @@ pub(super) fn action<'a>(
     role: Role,
     msg: Option<Message>,
     pos: tooltip::Position,
+    scale: f32,
 ) -> Element<'a, Message> {
-    let mut label = row![button_symbol(kind, 20)]
+    let mut label = row![button_symbol(kind, 20, scale)]
         .spacing(7)
         .align_y(Alignment::Center);
     if show_label {
