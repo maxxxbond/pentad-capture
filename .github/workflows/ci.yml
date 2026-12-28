@@ -40,7 +40,7 @@ jobs:
       - name: Build and install wheel into a fresh environment
         run: |
           /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/capture-test"
-          "$RUNNER_TEMP/capture-test/bin/python" -m pip install 'setuptools>=77' build 'PySide6-Essentials==6.12.1'
+          "$RUNNER_TEMP/capture-test/bin/python" -m pip install 'setuptools>=77' 'packaging>=24.2' build 'PySide6-Essentials==6.12.1'
           "$RUNNER_TEMP/capture-test/bin/python" -m build --wheel --no-isolation
           "$RUNNER_TEMP/capture-test/bin/python" -m pip install --no-deps dist/*.whl
           echo "$RUNNER_TEMP/capture-test/bin" >> "$GITHUB_PATH"
@@ -92,6 +92,7 @@ jobs:
           persist-credentials: false
       - name: Exact-commit checksum-pinned source and locked Cargo vendor bundle
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python scripts/prepare_arch.py --output arch-build
           useradd --create-home builder
           chown -R builder:builder arch-build
