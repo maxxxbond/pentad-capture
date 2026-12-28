@@ -2,8 +2,10 @@ Pentad Capture is derived from Pentad (https://github.com/maxxxbond/pentad)
 by maxxxbond and the Pentad contributors, under GPL-3.0-only.
 Upstream commit: d919cbbad847f3a42c56f28c730b0ede15f529d0
 
-Unmodified source imports:
+Source import with local changes:
 tools/pentad_screenshot.py -> src/pentad_capture/engine/pentad_screenshot.py
+(The shared Cairo surface drives direct previews and optional Rust PNG encoding.)
+Unmodified source imports:
 tools/pentad_screenshot_regions.py -> src/pentad_capture/engine/pentad_screenshot_regions.py
 LICENSE, TRADEMARK.md, all LICENSES/*.txt
 Modified test import:
@@ -15,5 +17,11 @@ The native output adapter calls its existing grim capture function.
 OCR calls the versioned public Pentad Tools CLI instead of duplicating its algorithm.
 
 The complete upstream LICENSES/ inventory is included unchanged at the maintainer's
-request. The notices are retained for continuity: no original third-party icon,
-font, emoji or artwork assets are imported into this first standalone editor.
+request. Capture's interface reuses the unmodified Geist variable TTF (OFL-1.1)
+and Material Symbols SVGs (Apache-2.0) from Pentad Shell commit
+7ee92d18e1d7534bb08886fefb43966f7683eaff. Exact origin URLs, revisions and
+SHA-256 hashes are in src/pentad_capture/assets/SOURCES.json. The font and icon
+license texts are included in LICENSES/. No other third-party artwork is bundled.
+
+Native PNG-export builds link the crates recorded in native/png-export/Cargo.lock.
+Their notices are included in LICENSES/capture-native-PNG.txt.

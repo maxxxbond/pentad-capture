@@ -1,37 +1,43 @@
-# Validation
+# Validation: 0.1.0rc1 release candidate
 
-This extraction was tested in a Linux cloud environment using system Python
-3.13, pycairo 1.27, PyGObject 3.50, Qt/PySide 6.12.1, and actual local
-Tesseract through an installed Pentad Tools wheel. No real desktop pixels were
-acquired. No distro-wide package was installed and no upstream files changed.
+The standalone application was built as both a native Linux x86_64/CPython 3.13 wheel (optional Rust PNG encoder) and a pure fallback wheel from the integrated candidate. Both installed and opened the editor with Qt 6.12.1, PyCairo 1.27 and PyGObject 3.50 in an isolated Debian environment. Tests import the installed application, not an editable checkout.
 
-- 27 original renderer tests ran unmodified besides import path.
-- 5 model tests: private file import, original preserved, saved pixel/dimensions,
-  collision handling, mock native output argv, no fallback after portal cancel.
-- 4 tests with actual GLib event loop + fake D-Bus transport: subscription before
-  request, success/cancel/denial, timeout and cancellation call Close once.
-- 4 offscreen real Qt tests: actual controls crop/redact/copy/save/undo, invalid
-  input keeps old doc, cancellation during delayed launch can't launch stale job,
-  OCR reads only a cropped edited image. Tesseract recognized VISIBLE TEXT and
-  did not read PRIVATE WORDS outside the crop.
-- 5 separate isolated D-Bus fixture tests are included (real bus with fake
-  service and local synthetic PNG). This environment's AF_UNIX restriction
-  blocked starting dbus-daemon even under requested sandbox execution:
-  `Failed to open socket: Operation not permitted`. They are skipped unless
-  explicitly run inside the isolated test bus; no claim that real D-Bus was tested.
+| Check | Result in this environment |
+| --- | --- |
+| Installed native wheel | 82 passed, 5 skipped of 87 |
+| Installed pure fallback wheel | 79 passed, 8 skipped of 87 (3 native-only) |
+| Rust PNG kernel | 3 native tests passed |
+| Local OCR and QR | Actual Tesseract via the separate Tools app; actual ZBar and generated QR fixtures passed |
+| Editor GUI | Real Qt offscreen interactions: selection, cancellation, crop, annotations, undo, exact copy/export and pin snapshots; light/dark and 380/620/1080 px layouts |
+| Pixel integrity | Lossless export, redaction and every valid premultiplied channel/alpha pair through the explicit clipboard path; original input unchanged |
+| Native capture adapter | Real helper subprocess with synthetic PNG and controlled external-command fixtures; strict geometry, explicit output/window-area, cancellation and no implicit fallback |
+| Arch packaging | Deterministic source/vendor archives; `makepkg --printsrcinfo` / `--verifysource`; frozen Rust build from isolated sources. Full native package build/install not verified locally because pacman GPG-agent/session sockets were unavailable. Hosted CI must pass. |
+| Flatpak | Portal-only candidate manifest; build and real desktop use not verified locally. |
 
-Run in an environment with PySide, Cairo and GIO installed:
+Five isolated D-Bus tests require a real session bus with a fixture portal service; starting the daemon in this environment failed with AF_UNIX permission restrictions. They are explicitly exercised separately by hosted CI. They are not real desktop portal tests. No real desktop pixels were acquired on this cloud host. No physical display, actual compositor's window picker, global shortcut registration, mixed display scaling or always-on-top behavior is claimed verified. [Performance measurements](native-png.md) separate synthetic benchmark results from actual support.
+
+## Run verification
+
+With dependencies installed and the released wheel in the testing environment:
+
 ```sh
 QT_QPA_PLATFORM=offscreen PENTAD_CAPTURE_OCR_TEST=1 python -m unittest discover -s tests -v
+QT_QPA_PLATFORM=offscreen PENTAD_CAPTURE_REQUIRE_NATIVE_TEST=1 python -m unittest discover -s tests -p test_native_png.py
 QT_QPA_PLATFORM=offscreen PENTAD_CAPTURE_FAKE_BUS=1 dbus-run-session -- python -m unittest discover -s tests -p test_capture.py -v
 ```
-OCR integration test needs the standalone Tools v1 image.ocr operation on PATH
-and Tesseract languages installed. If not installed, unset PENTAD_CAPTURE_OCR_TEST.
 
-Before claiming support, exercise this matrix on actual sessions: KDE Plasma +
-GNOME interactive portal; Hyprland/Niri/Sway native backend and optional installed
-portal; X11 portal or editing only. Use allowed test screenshots, assert actual
-private PNG output, deny/cancel without fallback, inspect mixed-scale crop and
-native output IDs, clipboard ownership and cleanup. Baseline timing/large frames
-and distro installation not measured. Screen recording and long capture remain
-unimplemented in this standalone application.
+The OCR integration requires installed Pentad Tools with protocol 1 and Tesseract languages. QR integration requires `zbarimg` and `qrencode`. The native gate is only for a native wheel. See [packaging](PACKAGING.md) for clean install checks.
+
+## Live-desktop release gate
+
+Run this checklist on real, clean sessions with synthetic/allowed screen content:
+
+| Desktop | Acquisition path to exercise |
+| --- | --- |
+| Hyprland and Sway | Region, explicitly selected monitor, visible window area, all displays; portal when an appropriate backend exists |
+| Niri | Region, explicit monitor, all displays; portal where supported; no native window-area promise |
+| KDE Plasma and GNOME | System screenshot chooser, cancel/deny/timeout and ordinary open/copy/save workflow |
+| X11 | System chooser where supported, otherwise editor-only |
+| Flatpak | System chooser and document file dialogs; no native capture, host OCR bridge or broad file access |
+
+In every session verify correct pixels and dimensions (including negative monitor coordinates and mixed scaling where supported), back/cancel never starts another capture, keyboard-bound CLI modes do not change existing desktop shortcuts, clipboard ownership and explicit output receipt, no overwrite of originals, and removal of private temporary files. Test package install, launch from application menu, upgrade and removal. Do not mark the candidate stable or enable the signed repository pin until its advertised support is validated. Recording, scrolling capture and replay belong to a future phase.

@@ -1,0 +1,35 @@
+name: Capture Flatpak candidate
+# Explicit opt-in; a successful build still does not verify physical compositor capture.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Flatpak tooling and matching SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive -y flathub org.freedesktop.Sdk//25.08 org.freedesktop.Platform//25.08
+      - name: Build and export portal-only Flatpak
+        run: |
+          flatpak-builder --user --force-clean --repo="$RUNNER_TEMP/capture-flatpak-repo" --install \
+            "$RUNNER_TEMP/capture-flatpak-build" packaging/flatpak/com.github.maxxxbond.PentadCapture.json
+          flatpak run --user --env=QT_QPA_PLATFORM=offscreen com.github.maxxxbond.PentadCapture --help
+          mkdir -p dist
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          flatpak build-bundle "$RUNNER_TEMP/capture-flatpak-repo" "dist/pentad-capture-$version-x86_64.flatpak" \
+            com.github.maxxxbond.PentadCapture --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          (cd dist && sha256sum *.flatpak > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capture-flatpak-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error

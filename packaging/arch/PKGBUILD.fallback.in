@@ -1,0 +1,35 @@
+# Maintainer: Pentad contributors
+# Generated with scripts/prepare_arch.py from a clean, exact Git commit.
+pkgname=pentad-capture
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Standalone local screenshot editor and capture frontend'
+arch=('any')
+url='https://github.com/maxxxbond/pentad-capture'
+license=('GPL-3.0-only')
+depends=('python' 'pyside6' 'python-cairo' 'python-gobject' 'xdg-desktop-portal' 'qt6-wayland' 'grim' 'slurp' 'zbar')
+makedepends=('python-build' 'python-installer' 'python-setuptools')
+checkdepends=('qrencode')
+optdepends=('xdg-desktop-portal-kde: Desktop chooser on KDE Plasma'
+            'xdg-desktop-portal-gnome: Desktop chooser on GNOME'
+            'xdg-desktop-portal-hyprland: Desktop chooser backend on Hyprland, where supported'
+            'xdg-desktop-portal-wlr: Desktop chooser backend on supported wlroots sessions'
+            'pentad-tools: Optional local OCR; Tesseract required by Tools')
+source=("pentad-capture-${pkgver}.tar.gz")
+sha256sums=('@SHA256@')
+
+build() {
+  cd "pentad-capture-${pkgver}"
+  PENTAD_CAPTURE_BUILD_RUST=0 python -m build --wheel --no-isolation
+}
+
+check() {
+  cd "pentad-capture-${pkgver}"
+  QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python -m unittest discover -s tests -v
+}
+
+package() {
+  cd "pentad-capture-${pkgver}"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  # GPL-3.0 is a common system license; keep the project notices accessible too.
+}

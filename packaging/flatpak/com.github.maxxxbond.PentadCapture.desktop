@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Pentad Capture
+Comment=Capture and edit screenshots locally
+Exec=pentad-capture %f
+Terminal=false
+Icon=com.github.maxxxbond.PentadCapture
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=image/png;
+StartupNotify=true
+Actions=Capture;
+
+[Desktop Action Capture]
+Name=Capture (desktop chooser)
+Exec=pentad-capture --capture portal

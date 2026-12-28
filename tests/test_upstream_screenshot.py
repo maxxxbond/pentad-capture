@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import os
 import tempfile
@@ -8,10 +7,8 @@ from unittest.mock import patch
 
 import cairo
 
-MODULE_PATH = Path(__file__).resolve().parents[1] / "src/pentad_capture/engine" / "pentad_screenshot.py"
-SPEC = importlib.util.spec_from_file_location("pentad_screenshot", MODULE_PATH)
-shot = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(shot)
+# Test the installed renderer just like the remaining suite.
+from pentad_capture.engine import pentad_screenshot as shot
 
 def image(path: Path, width=20, height=12):
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
@@ -362,10 +359,15 @@ class ScreenshotTests(unittest.TestCase):
         rendered.finish()
 
     def test_step_is_a_filled_circle_with_a_readable_number(self):
-        rendered = self.render({"type": "step", "x": 4, "y": 0, "width": 12, "height": 12, "number": 1})
-        self.assertEqual(rgba_at(rendered, 5, 6)[:3], (255, 0, 0))
-        self.assertEqual(rgba_at(rendered, 4, 0), (255, 255, 255, 255))   # the corner of its box stays clear
-        ink = [rgba_at(rendered, x, y) for x in range(6, 14) for y in range(2, 10)]
+        # Test at the editor's default 32px marker diameter. At 12px the
+        # 6.6px font can be entirely antialiased on some valid system fonts;
+        # a fully white glyph pixel is not a portable assertion at that size.
+        image(self.work / "source.png", 64, 48)
+        self.doc.update(width=64, height=48)
+        rendered = self.render({"type": "step", "x": 16, "y": 8, "width": 32, "height": 32, "number": 1}, 64, 48)
+        self.assertEqual(rgba_at(rendered, 18, 24)[:3], (255, 0, 0))
+        self.assertEqual(rgba_at(rendered, 16, 8), (255, 255, 255, 255))  # the corner of its box stays clear
+        ink = [rgba_at(rendered, x, y) for x in range(24, 40) for y in range(16, 32)]
         self.assertTrue(any(r > 200 and g > 200 and b > 200 for r, g, b, _ in ink))
         rendered.finish()
         self.doc["annotations"] = [{"id": "a", "type": "step", "x": 1, "y": 1, "width": 5, "height": 5, "number": 0}]

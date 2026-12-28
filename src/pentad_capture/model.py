@@ -1,7 +1,6 @@
 """Private source snapshots and non-destructive document editing using Pentad's real renderer."""
 from __future__ import annotations
 
-import copy
 import os
 from pathlib import Path
 import stat
@@ -67,16 +66,21 @@ def copy_png(source, dest):
 class Document:
     def __init__(self, path):
         self._temp = tempfile.TemporaryDirectory(prefix='pentad-capture-')
+        self._source = None
         try:
             self.path = Path(self._temp.name) / 'source.png'
             w,h = copy_png(path,self.path)
             self.state = {'width':w,'height':h,'crop':{'x':0,'y':0,'width':w,'height':h},'annotations':[]}
             self.history = []
+            self._source, _, _ = shot._png(self.path)
         except BaseException:
             self.close()
             raise
 
     def close(self):
+        if self._source is not None:
+            self._source.finish()
+            self._source = None
         self._temp.cleanup()
 
     def change(self, value):
@@ -86,24 +90,62 @@ class Document:
         self.history = self.history[-64:]
         self.state = value
 
-    def box(self, mode, start, end):
+    def _next_state(self):
+        # Edit transactions append new annotations and replace the crop, never mutate
+        # earlier annotations. Share prior stroke data across the history snapshots
+        # rather than duplicating up to 100,000 points on each edit.
+        return dict(self.state,crop=dict(self.state['crop']),annotations=list(self.state['annotations']))
+
+    def box(self, mode, start, end, color=None, stroke=4):
+        color = color or ('#ffdd65' if mode=='highlight' else '#e45d63')
         x1,y1 = start
         x2,y2 = end
         l,t,r,b = min(x1,x2),min(y1,y2),max(x1,x2),max(y1,y2)
         w,h = r-l,b-t
-        if (max(w,h) < 1 if mode == "arrow" else w < 1 or h < 1):
+        if (max(w,h) < 1 if mode in ("arrow", "line") else w < 1 or h < 1):
             return False
-        next_state = copy.deepcopy(self.state)
+        next_state = self._next_state()
         if mode == 'crop':
             next_state['crop'] = dict(x=l,y=t,width=w,height=h)
-        elif mode in ('rectangle','redact','highlight'):
+        elif mode in ('rectangle','ellipse','redact','highlight','blur','spotlight'):
             next_state['annotations'].append(dict(type=mode,x=l,y=t,width=w,height=h,
-                color='#111111' if mode=='redact' else '#ffdd65' if mode=='highlight' else '#e45d63',strokeWidth=4))
-        elif mode == 'arrow':
-            next_state['annotations'].append(dict(type='arrow',x=x1,y=y1,width=x2-x1,height=y2-y1,
-                color='#e45d63',strokeWidth=4,endCap='arrow'))
+                color='#111111' if mode=='redact' else color,strokeWidth=stroke))
+        elif mode in ('arrow','line'):
+            next_state['annotations'].append(dict(type=mode,x=x1,y=y1,width=x2-x1,height=y2-y1,
+                color=color,strokeWidth=stroke,endCap='arrow' if mode == 'arrow' else 'none'))
         else:
             raise ValueError('Unknown editing tool')
+        self.change(next_state)
+        return True
+
+    def brush(self, points, color='#e45d63', stroke=4):
+        if not points:
+            return False
+        next_state = self._next_state()
+        next_state['annotations'].append(dict(type='brush', color=color, strokeWidth=stroke,
+            points=[dict(x=x,y=y) for x,y in points]))
+        self.change(next_state)
+        return True
+
+    def text(self, point, text, color='#e45d63', size=24):
+        if not isinstance(text, str) or not text.strip():
+            return False
+        if len(text) > 4096 or '\0' in text:
+            raise shot.RequestError('Invalid or excessively long annotation text')
+        x,y = point
+        next_state = self._next_state()
+        next_state['annotations'].append(dict(type='text',x=x,y=y,text=text,color=color,fontSize=size))
+        self.change(next_state)
+        return True
+
+    def step(self, point, color='#e45d63', size=32):
+        number = max((a['number'] for a in self.state['annotations'] if a['type']=='step'),default=0) + 1
+        if number > shot.MAX_STEP_NUMBER:
+            raise shot.RequestError('Too many step markers')
+        x,y=point
+        next_state = self._next_state()
+        next_state['annotations'].append(dict(type='step',x=x-size/2,y=y-size/2,width=size,height=size,
+            color=color,number=number))
         self.change(next_state)
         return True
 
@@ -114,12 +156,12 @@ class Document:
         return False
 
     def render(self):
-        source,w,h = shot._png(self.path)
-        try:
-            document,crop = shot._validate_document(self.state,w,h)
-            return shot._render(source,document,crop,'Sans')
-        finally:
-            source.finish()
+        document,crop = shot._validate_document(self.state,self._source.get_width(),self._source.get_height())
+        return shot._render(self._source,document,crop,'Sans')
+
+    def render_surface(self):
+        document,crop = shot._validate_document(self.state,self._source.get_width(),self._source.get_height())
+        return shot._render_surface(self._source,document,crop,'Sans')
 
     def save(self, directory):
         return Path(shot._save(str(directory),self.render()))

@@ -10,16 +10,19 @@ import sys
 import tempfile
 
 from PySide6.QtCore import QPointF,QProcess,QRectF,QTimer,Qt,Signal
-from PySide6.QtGui import QColor,QImage,QPainter,QPen,QPixmap,QShortcut,QKeySequence
+from PySide6.QtGui import QColor,QIcon,QImage,QPainter,QPainterPath,QPen,QPixmap,QShortcut,QKeySequence
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QHBoxLayout,QVBoxLayout,QPushButton,QFileDialog,
-                               QInputDialog,QButtonGroup,QDialog,QPlainTextEdit)
-from .capture_job import native_available
+                               QInputDialog,QButtonGroup,QDialog,QPlainTextEdit,QComboBox,QColorDialog,QSpinBox,QListWidget)
+from .capture_job import native_available, region_available, window_backend
+from .appearance import CaptureButton, paint_canvas_background, setup_window
 from .model import Document
+from .editor_widgets import PinnedImage, copy_png_to_clipboard, preview_image
 from .engine import pentad_screenshot as shot
 
 
 class Canvas(QWidget):
     boxDrawn=Signal(object,object)
+    brushDrawn=Signal(object)
     def __init__(self):
         super().__init__()
         self.setMinimumSize(280,200)
@@ -27,16 +30,24 @@ class Canvas(QWidget):
         self.crop=None
         self.start=None
         self.end=None
+        self.mode='crop'
+        self.stroke=4
+        self.ink=QColor('#e45d63')
+        self.points=[]
+        self.qr_bounds=[]
         self.setCursor(Qt.CursorShape.CrossCursor)
     def set_image(self,image,crop=None):
         self.image=QPixmap.fromImage(image)
         self.crop=crop
         self.start=self.end=None
+        self.points=[]
+        self.qr_bounds=[]
         self.update()
     def viewport(self):
         if self.image.isNull():
             return QRectF()
-        ratio=min(self.width()/self.image.width(),self.height()/self.image.height())
+        margin=16
+        ratio=min(max(1,self.width()-margin*2)/self.image.width(),max(1,self.height()-margin*2)/self.image.height())
         w,h=self.image.width()*ratio,self.image.height()*ratio
         return QRectF((self.width()-w)/2,(self.height()-h)/2,w,h)
     def image_point(self,p):
@@ -47,31 +58,63 @@ class Canvas(QWidget):
                 round(self.crop['y']+max(0,min(1,(p.y()-r.y())/r.height()))*self.crop['height']))
     def paintEvent(self,event):
         p=QPainter(self)
-        p.fillRect(self.rect(),QColor('#181c20'))
-        if self.image.isNull():
-            p.setPen(QColor('#adb6bf'))
-            p.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,'Open a PNG or take a screenshot')
-        else:
+        paint_canvas_background(self,p)
+        if not self.image.isNull():
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawPixmap(self.viewport(),self.image,QRectF(self.image.rect()))
+            if self.qr_bounds:
+                view=self.viewport()
+                p.setPen(QPen(QColor(160,170,165,220),1))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setClipRect(view)
+                for x1,y1,x2,y2 in self.qr_bounds:
+                    x=view.x()+x1*view.width()/self.image.width()
+                    y=view.y()+y1*view.height()/self.image.height()
+                    w=(x2-x1)*view.width()/self.image.width()
+                    h=(y2-y1)*view.height()/self.image.height()
+                    p.drawRect(QRectF(x,y,w,h))
+                p.setClipping(False)
             if self.start is not None and self.end is not None:
-                p.setPen(QPen(QColor('#e8c76d'),2,Qt.PenStyle.DashLine))
-                p.drawRect(QRectF(self.start,self.end).normalized().intersected(self.viewport()))
+                p.setClipRect(self.viewport())
+                if self.mode == 'brush':
+                    width=max(1,self.stroke*self.viewport().width()/max(1,self.crop['width']))
+                    p.setPen(QPen(self.ink,width,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
+                    path=QPainterPath(self.start)
+                    for point in self.points[1:]:
+                        path.lineTo(point)
+                    p.drawPath(path)
+                else:
+                    p.setPen(QPen(QColor('#e8c76d'),2,Qt.PenStyle.DashLine))
+                    if self.mode in ('arrow','line'):
+                        p.drawLine(self.start,self.end)
+                    elif self.mode not in ('text','step'):
+                        p.drawRect(QRectF(self.start,self.end).normalized())
     def mousePressEvent(self,event):
-        if event.button()==Qt.MouseButton.LeftButton and self.viewport().contains(event.position()) and self.crop:
+        # QR/crop and other edge-to-edge edits must work at fractional Qt viewport edges.
+        # A rounded device-pixel click can be half a logical pixel outside; image_point clamps it.
+        if event.button()==Qt.MouseButton.LeftButton and self.crop and self.viewport().adjusted(-0.51,-0.51,0.51,0.51).contains(event.position()):
             self.start=self.end=event.position()
+            self.points=[self.start]
             self.update()
     def mouseMoveEvent(self,event):
         if self.start is not None:
             self.end=event.position()
+            if self.mode=='brush' and len(self.points)<4096 and self.points[-1]!=self.end:
+                self.points.append(self.end)
             self.update()
     def mouseReleaseEvent(self,event):
         if self.start is not None and event.button()==Qt.MouseButton.LeftButton:
             a,b=self.image_point(self.start),self.image_point(event.position())
+            points=[self.image_point(p) for p in self.points]
             self.start=self.end=None
+            self.points=[]
             self.update()
-            if a and b:
-                self.boxDrawn.emit(a,b)
+            if a is not None and b is not None:
+                if self.mode=='brush':
+                    if points[-1]!=b: points.append(b)
+                    self.brushDrawn.emit(points)
+                else:
+                    self.boxDrawn.emit(a,b)
 
 
 class Window(QWidget):
@@ -88,30 +131,61 @@ class Window(QWidget):
         self.cancelled=False
         self.close_after=False
         self.ocr_cli=self.find_ocr()
+        self.ink='#e45d63'
+        self.mode_colors={}
+        self.mode_sizes={}
+        self._pins=set()
         layout=QVBoxLayout(self)
         layout.setContentsMargins(12,12,12,12)
         top=QHBoxLayout()
         self.open_btn=self.button(top,'Open PNG…',self.open_file)
-        self.portal_btn=self.button(top,'Screenshot…',lambda:self.start_capture('portal'))
-        self.portal_btn.setToolTip('Request an interactive screenshot from your desktop portal')
+        self.portal_btn=self.button(top,'Screenshot…',lambda:self.request_mode('portal'))
+        self.portal_btn.setToolTip('Your desktop chooses the available screenshot modes. Install PyGObject and a Screenshot portal backend if unavailable.')
         self.portal_btn.setEnabled(bool(importlib.util.find_spec('gi')))
-        self.native_btn=self.button(top,'Native output…',self.choose_native)
+        self.native_btn=self.button(top,'Native capture…',self.choose_native)
+        self.native_btn.setToolTip('Explicit Wayland native capture (requires grim; selection modes also need slurp)')
         self.native_btn.setVisible(native_available())
+        self.delay_box=QComboBox()
+        self.delay_box.setAccessibleName('Capture delay')
+        self.delay_box.setToolTip('Delay before the capture request or chooser opens')
+        for seconds,text in ((0,'No delay'),(3,'3 seconds'),(5,'5 seconds'),(10,'10 seconds')):
+            self.delay_box.addItem(text,seconds)
+        top.addWidget(self.delay_box)
         top.addStretch(1)
         self.cancel_btn=self.button(top,'Cancel',self.cancel_job)
         layout.addLayout(top)
-        tools=QHBoxLayout()
         self.tool_group=QButtonGroup(self)
-        for label,mode in [('Crop','crop'),('Rectangle','rectangle'),('Arrow','arrow'),('Highlight','highlight'),('Redact','redact')]:
-            b=self.button(tools,label,lambda checked=False,m=mode:self.switch_mode(m))
-            b.setCheckable(True)
-            self.tool_group.addButton(b)
-            if mode=='crop': b.setChecked(True)
-        tools.addStretch(1)
-        self.undo_btn=self.button(tools,'Undo',self.undo)
-        layout.addLayout(tools)
+        self.tool_buttons={}
+        for index,group in enumerate([
+            [('Crop','crop'),('Rectangle','rectangle'),('Ellipse','ellipse'),('Arrow','arrow'),('Line','line'),('Brush','brush')],
+            [('Text','text'),('Step','step'),('Highlight','highlight'),('Redact','redact'),('Blur','blur'),('Spotlight','spotlight')],
+        ]):
+            tools=QHBoxLayout()
+            for label,mode in group:
+                b=self.button(tools,label,lambda checked=False,m=mode:self.switch_mode(m))
+                b.setCheckable(True)
+                self.tool_group.addButton(b)
+                self.tool_buttons[mode]=b
+                if mode=='crop': b.setChecked(True)
+            tools.addStretch(1)
+            if index==0:
+                self.undo_btn=self.button(tools,'Undo',self.undo)
+            else:
+                self.color_btn=self.button(tools,'Color',self.choose_color)
+                self.color_btn.setToolTip('Annotation color')
+                self.size_control=QSpinBox()
+                self.size_control.setRange(1,100)
+                self.size_control.setValue(4)
+                self.size_control.setSuffix(' px')
+                self.size_control.setToolTip('Stroke size in image pixels; also controls text and numbered markers')
+                self.size_control.setAccessibleName('Annotation size')
+                tools.addWidget(self.size_control)
+            layout.addLayout(tools)
         self.canvas=Canvas()
         self.canvas.boxDrawn.connect(self.apply_box)
+        self.canvas.brushDrawn.connect(self.apply_brush)
+        self.size_control.valueChanged.connect(self.update_ink)
+        self.update_ink()
         layout.addWidget(self.canvas,1)
         bottom=QHBoxLayout()
         self.status=QLabel('No image')
@@ -119,18 +193,24 @@ class Window(QWidget):
         bottom.addWidget(self.status,1)
         self.ocr_btn=self.button(bottom,'OCR',self.start_ocr)
         self.ocr_btn.setToolTip('Recognize text in the edited image using local Pentad Tools')
+        self.qr_btn=self.button(bottom,'Scan QR',self.start_qr)
+        self.qr_btn.setToolTip('Decode QR codes from the edited image locally; requires ZBar')
+        self.pin_btn=self.button(bottom,'Pin',self.pin)
+        self.pin_btn.setToolTip('Open edited image in a separate floating window')
         self.copy_btn=self.button(bottom,'Copy image',self.copy)
         self.save_btn=self.button(bottom,'Save PNG…',self.save)
         layout.addLayout(bottom)
         QShortcut(QKeySequence('Ctrl+O'),self,activated=self.open_file)
         QShortcut(QKeySequence('Ctrl+Z'),self,activated=self.undo)
         QShortcut(QKeySequence('Ctrl+S'),self,activated=self.save)
+        QShortcut(QKeySequence('Ctrl+C'),self,activated=self.copy)
         QShortcut(QKeySequence('Escape'),self,activated=self.cancel_job)
+        setup_window(self)
         self.refresh_buttons()
         if path:
             self.load_path(path)
     def button(self,layout,label,slot):
-        b=QPushButton(label)
+        b=CaptureButton(label)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.clicked.connect(slot)
         layout.addWidget(b)
@@ -157,16 +237,56 @@ class Window(QWidget):
         self.open_btn.setEnabled(not busy)
         self.portal_btn.setEnabled(not busy and bool(importlib.util.find_spec('gi')))
         self.native_btn.setEnabled(not busy and native_available())
+        self.delay_box.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
         self.canvas.setEnabled(ready)
         for button in self.tool_group.buttons():
             button.setEnabled(ready)
         self.undo_btn.setEnabled(ready and bool(self.document.history))
         self.ocr_btn.setEnabled(ready and bool(self.ocr_cli))
+        self.ocr_btn.setToolTip('Recognize edited image text locally' if self.ocr_cli else 'OCR requires Pentad Tools with local Tesseract')
+        self.qr_btn.setToolTip('Decode QR codes from the edited image locally' if shutil.which('zbarimg') else 'Install ZBar (zbarimg) to scan QR codes')
+        self.qr_btn.setEnabled(ready)
+        self.pin_btn.setEnabled(ready)
+        self.color_btn.setEnabled(ready and self.mode not in ('crop','redact','blur','spotlight'))
+        self.size_control.setEnabled(ready and self.mode not in ('crop','redact','highlight','spotlight'))
         self.copy_btn.setEnabled(ready)
         self.save_btn.setEnabled(ready)
     def switch_mode(self,mode):
+        if mode not in self.tool_buttons:
+            return
         self.mode=mode
+        self.canvas.mode=mode
+        self.tool_buttons[mode].setChecked(True)
+        self.ink=self.mode_colors.get(mode,{'highlight':'#ffdd65','redact':'#111111'}.get(mode,'#e45d63'))
+        default={'text':24,'step':32}.get(mode,4)
+        lower,upper={'text':(6,256),'step':(16,256),'blur':(2,21)}.get(mode,(1,100))
+        self.size_control.blockSignals(True)
+        self.size_control.setRange(lower,upper)
+        self.size_control.setSuffix('' if mode=='blur' else ' px')
+        self.size_control.setToolTip({'text':'Font size in image pixels','step':'Marker diameter in image pixels',
+            'blur':'Pixelation strength (block width = 3 × value)'}.get(mode,'Stroke width in image pixels'))
+        self.size_control.setValue(self.mode_sizes.get(mode,default))
+        self.size_control.blockSignals(False)
+        self.update_ink()
+        self.refresh_buttons()
+        self.canvas.start=self.canvas.end=None
+        self.canvas.points=[]
+        self.canvas.update()
+    def choose_color(self):
+        color=QColorDialog.getColor(QColor(self.ink),self,'Annotation color')
+        if color.isValid():
+            self.ink=color.name()
+            self.mode_colors[self.mode]=self.ink
+            self.update_ink()
+    def update_ink(self,_=None):
+        ink=QColor(self.ink)
+        image=QPixmap(16,16);image.fill(ink)
+        self.color_btn.setIcon(QIcon(image))
+        self.canvas.ink=ink
+        self.canvas.stroke=self.size_control.value()
+        self.mode_sizes[self.mode]=self.canvas.stroke
+        self.canvas.update()
     def open_file(self):
         if self.job_temp is not None:
             return
@@ -177,7 +297,7 @@ class Window(QWidget):
         new=None
         try:
             new=Document(path)
-            image=QImage.fromData(new.render())
+            image=preview_image(new)
             if image.isNull():
                 raise ValueError('Image cannot be decoded')
         except Exception as err:
@@ -193,30 +313,51 @@ class Window(QWidget):
         self.refresh_buttons()
         return True
     def render(self):
-        image=QImage.fromData(self.document.render())
+        image=preview_image(self.document)
         if image.isNull():
             raise ValueError('Image cannot be decoded')
         self.preview=image
         self.canvas.set_image(image,self.document.state['crop'])
         self.status.setText(f'{image.width()} × {image.height()}')
         self.refresh_buttons()
+    def apply_edit(self,operation):
+        if not self.document or self.job_temp is not None:
+            return
+        old_state=self.document.state
+        old_history=list(self.document.history)
+        try:
+            if operation():
+                self.render()
+        except Exception as err:
+            # Preserve the last successful image and edit history on any render failure.
+            self.document.state=old_state
+            self.document.history=old_history
+            self.status.setText(str(err)[:180])
+            self.refresh_buttons()
     def apply_box(self,a,b):
         if not self.document or self.job_temp is not None:
             return
-        changed=False
-        try:
-            changed=self.document.box(self.mode,a,b)
-            if changed: self.render()
-        except Exception as err:
-            if changed: self.document.undo()
-            self.status.setText(str(err)[:180])
+        size=self.size_control.value()
+        if self.mode=='text':
+            value,ok=QInputDialog.getMultiLineText(self,'Add text','Text at the selected point:')
+            if ok:
+                self.apply_edit(lambda:self.document.text(a,value,self.ink,size))
+        elif self.mode=='step':
+            self.apply_edit(lambda:self.document.step(a,self.ink,size))
+        elif self.mode!='brush':
+            self.apply_edit(lambda:self.document.box(self.mode,a,b,self.ink,size))
+    def apply_brush(self,points):
+        self.apply_edit(lambda:self.document.brush(points,self.ink,self.size_control.value()))
     def undo(self):
-        if self.document and self.job_temp is None and self.document.undo():
-            self.render()
+        if self.document and self.job_temp is None:
+            self.apply_edit(self.document.undo)
     def copy(self):
-        if not self.preview.isNull() and self.job_temp is None:
-            QApplication.clipboard().setImage(self.preview)
-            self.status.setText('Copied edited image')
+        if self.document and not self.preview.isNull() and self.job_temp is None:
+            try:
+                copy_png_to_clipboard(self.document.render())
+                self.status.setText('Copied edited image')
+            except Exception as err:
+                self.status.setText(str(err)[:180])
     def save(self):
         if not self.document or self.job_temp is not None:
             return
@@ -232,15 +373,134 @@ class Window(QWidget):
         except Exception as err:
             self.status.setText(str(err)[:180])
             return None
+    def pin(self):
+        if self.preview.isNull() or self.job_temp is not None:
+            return
+        pixels=sum(p.image.width()*p.image.height() for p in self._pins)
+        if len(self._pins)>=8 or pixels+self.preview.width()*self.preview.height()>shot.MAX_PIXELS:
+            self.status.setText('Close an existing pin to free room for another image')
+            return
+        try:
+            # Pin is an explicit snapshot action. Keep its exact PNG for future
+            # Copy even after the document is replaced, edited or closed.
+            window=PinnedImage(self.preview,self.document.render())
+        except Exception as err:
+            self.status.setText(str(err)[:180])
+            return
+        self._pins.add(window)
+        window.destroyed.connect(lambda _=None:self._pins.discard(window))
+        window.show()
+        self.status.setText('Pinned edited image')
+        return window
+    def start_qr(self):
+        if not self.document or self.job_temp is not None:
+            return
+        if not shutil.which('zbarimg'):
+            self.status.setText('QR scan unavailable • Install ZBar (zbarimg) and try again')
+            return
+        self.canvas.qr_bounds=[]
+        self.canvas.update()
+        self.job_temp=tempfile.TemporaryDirectory(prefix='pentad-capture-qr-')
+        try:
+            path=Path(self.job_temp.name)/'edited.png'
+            with path.open('xb') as f:
+                f.write(self.document.render())
+            self.job_kind='qr'
+            self.cancelled=False
+            self.refresh_buttons()
+            self.status.setText('Scanning edited image…')
+            self.launch(sys.executable,['-I',str(Path(__file__).with_name('qr.py')),str(path)])
+        except Exception as err:
+            self.clear_job()
+            self.status.setText(str(err)[:180])
+    def qr_result(self,codes):
+        if not codes:
+            self.status.setText('No QR codes found in the edited image')
+            return
+        bounds=[]
+        for code in codes:
+            box=code.get('bounds')
+            if (isinstance(box,list) and len(box)==4 and all(type(v) is int for v in box)
+                    and 0<=box[0]<box[2]<=self.preview.width() and 0<=box[1]<box[3]<=self.preview.height()):
+                bounds.append(box)
+        self.canvas.qr_bounds=bounds
+        self.canvas.update()
+        texts=[code['text'] for code in codes]
+        dlg=QDialog(self)
+        dlg.setWindowTitle('Decoded QR codes')
+        dlg.resize(480,360)
+        layout=QVBoxLayout(dlg)
+        note=QLabel('Decoded locally. Review the content; no links are opened.')
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        items=QListWidget()
+        for i in range(len(codes)):
+            items.addItem(f'QR code {i+1}')
+        layout.addWidget(items)
+        result=QPlainTextEdit()
+        result.setReadOnly(True)
+        layout.addWidget(result,1)
+        def selected(index):
+            if 0<=index<len(codes):
+                # Render invisible control / formatting chars explicitly instead of concealing them.
+                import unicodedata
+                result.setPlainText(''.join(f'\\u{ord(c):04x}' if unicodedata.category(c) in ('Cc','Cf') and c not in '\n\t' else c for c in texts[index]))
+        items.currentRowChanged.connect(selected)
+        items.setCurrentRow(0)
+        actions=QHBoxLayout();layout.addLayout(actions);actions.addStretch(1)
+        copy=self.button(actions,'Copy code text',lambda:QApplication.clipboard().setText(texts[items.currentRow()]) if items.currentRow()>=0 else None)
+        copy.setToolTip('Copy the complete decoded text, including any escaped characters')
+        self.button(actions,'Close',dlg.accept)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+        return dlg
     def choose_native(self):
         if self.job_temp is not None or not native_available():
             return
-        outputs=[s.name() for s in QApplication.screens() if s.name()]
-        if not outputs:
-            self.status.setText('No native outputs available');return
-        output,ok=QInputDialog.getItem(self,'Capture native output','Capture this monitor now:',outputs,0,False)
-        if ok: self.start_capture('native',output)
-    def start_capture(self,backend,output=None):
+        modes=[('Screen','screen'),('All displays','all')]
+        if region_available(): modes.insert(0,('Region','region'))
+        if window_backend(): modes.insert(1,('Window area (visible pixels)','window'))
+        choice,ok=QInputDialog.getItem(self,'Native capture','Choose what to capture:',
+                                      [m[0] for m in modes],0,False)
+        if ok: self.request_mode(dict(modes)[choice])
+    def request_mode(self,mode,output=None,delay=None):
+        if self.job_temp is not None:
+            return False
+        if mode=='portal':
+            if not importlib.util.find_spec('gi'):
+                self.status.setText('Screenshot portal requires PyGObject. Install it and a desktop screenshot portal backend.')
+                return False
+            backend='portal'
+        else:
+            if not native_available():
+                self.status.setText('Native capture is unavailable. Use Screenshot… to request your desktop chooser separately.')
+                return False
+            if mode=='region' and not region_available():
+                self.status.setText('Native region capture requires slurp. Install it or try Screenshot… separately.')
+                return False
+            if mode=='window' and not window_backend():
+                self.status.setText('Native window area needs Hyprland or Sway and slurp. Try Screenshot… separately.')
+                return False
+            if mode=='screen':
+                outputs=list(dict.fromkeys(screen.name() for screen in QApplication.screens() if screen.name()))
+                if not outputs:
+                    self.status.setText('No native outputs available')
+                    return False
+                if output is None:
+                    output,ok=QInputDialog.getItem(self,'Capture native output','Capture this monitor:',outputs,0,False)
+                    if not ok: return False
+                if output not in outputs:
+                    self.status.setText('Requested monitor is no longer available. Choose again.')
+                    return False
+                backend='native'
+            else:
+                backend={'region':'native-region','window':'native-window','all':'native-all'}.get(mode)
+                if backend is None:
+                    self.status.setText('Unknown capture mode')
+                    return False
+        self.start_capture(backend,output,delay=delay)
+        return True
+    def start_capture(self,backend,output=None,delay=None):
         if self.job_temp is not None:
             return
         self.job_temp=tempfile.TemporaryDirectory(prefix='pentad-capture-job-')
@@ -248,12 +508,21 @@ class Window(QWidget):
         if output is not None: args.append(output)
         self.job_kind='capture'
         self.cancelled=False
-        self.status.setText('Waiting for screenshot…')
         self.refresh_buttons()
-        self.showMinimized()
-        # Avoid including this window in a direct native capture. The desktop controls final timing.
         job=self.job_temp
-        QTimer.singleShot(180,lambda:self.launch(sys.executable,args) if self.job_temp is job else None)
+        seconds=self.delay_box.currentData() if delay is None else delay
+        def begin():
+            if self.job_temp is not job: return
+            self.status.setText('Waiting for screenshot…')
+            self.showMinimized()
+            # Avoid including our editor in a native capture. Desktop controls final timing.
+            QTimer.singleShot(180,lambda:self.launch(sys.executable,args) if self.job_temp is job else None)
+        def countdown(n):
+            if self.job_temp is not job: return
+            if n<=0: begin(); return
+            self.status.setText(f'Screenshot in {n} s — Esc to cancel')
+            QTimer.singleShot(1000,lambda:countdown(n-1))
+        countdown(int(seconds or 0))
     def start_ocr(self):
         if not self.document or self.job_temp is not None or not self.ocr_cli:
             return
@@ -330,6 +599,10 @@ class Window(QWidget):
                 text=result['text']
                 self.status.setText('OCR ready')
                 self.ocr_result(text)
+            elif kind=='qr' and isinstance(result.get('codes'),list) and all(
+                    isinstance(c,dict) and isinstance(c.get('text'),str) for c in result['codes']):
+                self.status.setText('QR scan complete')
+                self.qr_result(result['codes'])
         else:
             self.status.setText(str(result.get('message') or result.get('reason') or 'Capture failed')[:180])
         self.clear_job()
@@ -359,12 +632,22 @@ class Window(QWidget):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Local Pentad Capture editor')
-    parser.add_argument('png',nargs='?')
+    parser.add_argument('png',nargs='?',help='Open an existing PNG')
+    parser.add_argument('--capture',choices=('portal','region','screen','window','all'),
+                        help='Open an explicit capture mode; window means visible window area')
+    parser.add_argument('--output',help='Exact native output name with --capture screen')
+    parser.add_argument('--delay',type=int,choices=range(11),default=0,metavar='SECONDS',
+                        help='Wait 0 to 10 seconds before the screenshot request')
     args=parser.parse_args(argv)
+    if args.png and args.capture: parser.error('Choose an image or a capture mode, not both')
+    if args.output is not None and args.capture!='screen': parser.error('--output requires --capture screen')
+    if args.delay and not args.capture: parser.error('--delay requires --capture')
     app=QApplication([sys.argv[0]])
     app.setApplicationName('Pentad Capture')
     window=Window(args.png)
     window.show()
+    if args.capture:
+        QTimer.singleShot(0,lambda:window.request_mode(args.capture,args.output,args.delay))
     return app.exec()
 
 if __name__=='__main__':
