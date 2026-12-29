@@ -2124,3 +2124,213 @@ fn headless_4k_trace() {
         completed[28]
     );
 }
+
+/// Opt-in CPU pipeline qualification using the same actual widget tree as the
+/// historical trace. The native tiny-skia compositor maintains a reusable buffer
+/// and computes damage; this reproduces the algorithm without a display server.
+/// Compare the offscreen full-frame path separately from a retained buffer. No
+/// benchmark-only changes are made to the production renderer.
+#[cfg(not(feature = "gpu"))]
+#[test]
+#[ignore = "opt-in: CPU pipeline stage profiler, synthetic 4K"]
+fn cpu_pipeline_4k() {
+    use crate::annotation::Style as LayerStyle;
+    use iced_test::renderer::graphics::{Viewport, damage};
+    fn us(t: Instant) -> f64 {
+        t.elapsed().as_secs_f64() * 1000.
+    }
+    let path = PathBuf::from(std::env::var_os("PENTAD_CAPTURE_BENCH_SCENE").unwrap());
+    let scale: f32 = std::env::var("PENTAD_CAPTURE_CPU_SCALE")
+        .unwrap_or("1".into())
+        .parse()
+        .unwrap();
+    assert!([1., 1.25, 1.5, 2.].contains(&scale));
+    let layered = std::env::var_os("PENTAD_CAPTURE_CPU_LAYERED").is_some();
+    let mut e = Editor::new();
+    let _ = e.update(Message::Resize(Size::new(1080., 740.)));
+    e.preview_scale = scale;
+    let mut doc = Document::open_png(&path).unwrap();
+    assert_eq!(doc.original_size(), (3840, 2160));
+    if layered {
+        let crop = PixelRect {
+            x: 96,
+            y: 54,
+            width: 3648,
+            height: 2052,
+        };
+        assert!(doc.crop(crop));
+        let sty = LayerStyle {
+            stroke: 12.,
+            font_size: 56.,
+            block: 18,
+            ..Default::default()
+        };
+        let bx = |x, y, width, height| {
+            Geometry::Box(PixelRect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        for (k, g) in [
+            (
+                AnnotationKind::Brush,
+                Geometry::Path(vec![(260., 250.), (420., 360.), (670., 260.), (730., 360.)]),
+            ),
+            (AnnotationKind::Highlight, bx(1050, 250, 460, 100)),
+            (
+                AnnotationKind::Line,
+                Geometry::Path(vec![(300., 600.), (650., 750.), (920., 680.)]),
+            ),
+            (
+                AnnotationKind::Arrow,
+                Geometry::Path(vec![(1300., 600.), (1650., 825.)]),
+            ),
+            (AnnotationKind::Rectangle, bx(1900, 400, 560, 400)),
+            (AnnotationKind::Ellipse, bx(2700, 420, 460, 330)),
+            (
+                AnnotationKind::Text,
+                Geometry::Text {
+                    position: (360., 1020.),
+                    value: "Pentad Capture • 4K".into(),
+                },
+            ),
+            (
+                AnnotationKind::Step,
+                Geometry::Step {
+                    position: (1100., 1080.),
+                    number: 1,
+                },
+            ),
+            (AnnotationKind::Blur, bx(1500, 1000, 500, 380)),
+            (AnnotationKind::Spotlight, bx(2100, 950, 850, 500)),
+            (AnnotationKind::Redact, bx(2000, 1540, 400, 170)),
+        ] {
+            doc.add_layer(k, g, sty).unwrap();
+        }
+    }
+    e.install(doc, "Synthetic.png".into());
+    let theme = Theme::Dark;
+    let bg = theme.base().background_color;
+    let mut view = Screen::new(&e);
+    black_box(view.frame(&theme, scale));
+    view.click(if layered { "rectangle" } else { "crop" });
+    let (cache, renderer, messages) = view.finish();
+    apply(&mut e, messages);
+    let mut view = Screen::reused(&e, cache, renderer);
+    let c = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), c);
+    black_box(view.frame(&theme, scale));
+    let (start, end) = if layered {
+        ((1620.25, 340.25), (2080.25, 510.25))
+    } else {
+        ((600.25, 420.25), (2200.25, 1320.25))
+    };
+    view.point(project(fit, c, start.0, start.1));
+    assert_eq!(view.press(), event::Status::Captured);
+    black_box(view.frame(&theme, scale));
+    let physical = Size::new(
+        (view.size.width * scale).round() as u32,
+        (view.size.height * scale).round() as u32,
+    );
+    let vp = Viewport::with_physical_size(physical, scale);
+    let bounds = Rectangle::with_size(vp.logical_size());
+    let full = [bounds];
+    let mut retained = tiny_skia::Pixmap::new(physical.width, physical.height).unwrap();
+    let mut retained_mask = tiny_skia::Mask::new(physical.width, physical.height).unwrap();
+    view.renderer
+        .draw(&mut retained.as_mut(), &mut retained_mask, &vp, &full, bg);
+    let mut previous = view.renderer.layers().to_vec();
+    let layer_count = previous.len();
+    let n = 30;
+    let mut rows: Vec<[f64; 8]> = Vec::new();
+    let mut mismatch_pixels = 0usize;
+    for i in 0..n {
+        let t = Instant::now();
+        view.point(project(
+            fit,
+            c,
+            end.0 + (i % 5) as f32 * 24.,
+            end.1 + (i % 7) as f32 * 14.,
+        ));
+        let dispatch = us(t);
+        let t = Instant::now();
+        view.send(Event::Window(window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )));
+        view.tree.draw(
+            &mut view.renderer,
+            &theme,
+            &Style {
+                text_color: theme.base().text_color,
+            },
+            view.cursor,
+        );
+        let queue = us(t);
+        let t = Instant::now();
+        let mut fresh = tiny_skia::Pixmap::new(physical.width, physical.height).unwrap();
+        let mut mask = tiny_skia::Mask::new(physical.width, physical.height).unwrap();
+        let allocate = us(t);
+        let t = Instant::now();
+        view.renderer
+            .draw(&mut fresh.as_mut(), &mut mask, &vp, &full, bg);
+        let paint = us(t);
+        // Mirror the headless renderer's RGBA channel conversion. Keep its input
+        // and output separate, as in screenshot(), never inside the retained path.
+        let t = Instant::now();
+        let mut rgba = Vec::with_capacity(fresh.data().len());
+        for p in fresh.data().chunks_exact(4) {
+            rgba.extend([p[2], p[1], p[0], p[3]]);
+        }
+        black_box(rgba);
+        let readback = us(t);
+        let t = Instant::now();
+        let current = view.renderer.layers();
+        let dirty = damage::group(
+            damage::diff(
+                &previous,
+                current,
+                |l| vec![l.bounds],
+                iced_tiny_skia::Layer::damage,
+            ),
+            bounds,
+        );
+        previous = current.to_vec();
+        let diff = us(t);
+        let t = Instant::now();
+        view.renderer
+            .draw(&mut retained.as_mut(), &mut retained_mask, &vp, &dirty, bg);
+        let repaint = us(t);
+        mismatch_pixels += retained
+            .data()
+            .chunks_exact(4)
+            .zip(fresh.data().chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        let dirty_percent =
+            100. * dirty.iter().map(|r| r.area() as f64).sum::<f64>() / (bounds.area() as f64);
+        rows.push([
+            dispatch,
+            queue,
+            allocate,
+            paint,
+            readback,
+            diff,
+            repaint,
+            dirty_percent,
+        ]);
+    }
+    assert!(view.messages.is_empty());
+    let mut meds = Vec::new();
+    let mut p95 = Vec::new();
+    for j in 0..8 {
+        let mut sample: Vec<_> = rows.iter().map(|r| r[j]).collect();
+        sample.sort_by(f64::total_cmp);
+        meds.push((sample[14] + sample[15]) / 2.);
+        p95.push(sample[28]);
+    }
+    println!(
+        "cpu_pipeline scale={scale} layered={layered} layers={layer_count} mismatch_pixel_total={mismatch_pixels} metrics=[dispatch,queue,alloc,full_paint,rgba,diff,retained_paint,dirty_pct] p50={meds:?} p95={p95:?} raw={rows:?}"
+    );
+}
