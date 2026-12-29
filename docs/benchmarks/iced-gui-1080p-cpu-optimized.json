@@ -1,0 +1,1425 @@
+{
+  "mode": "headless_no_compositor",
+  "viewport": [
+    1080,
+    740
+  ],
+  "source": [
+    1920,
+    1080
+  ],
+  "scale": 1,
+  "moves": 30,
+  "cpu_affinity": [
+    8
+  ],
+  "source_sha256": "46283772439d71c786143e3f648a6975d7a850779319dfb209dcff498d9b738b",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "executable_sha256": {
+    "iced": "d6c672d412f38b4e9db716e9782fb72543b2e775efc371c759f20e285c064769"
+  },
+  "raw": {
+    "qt": [
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 185.157354,
+        "dispatch": {
+          "median_ms": 0.0490325,
+          "min_ms": 0.038167,
+          "max_ms": 0.124524,
+          "p95_ms": 0.118275
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.800017,
+          "min_ms": 3.244953,
+          "max_ms": 5.74619,
+          "p95_ms": 4.673609
+        },
+        "process_peak_rss_kib": 120940,
+        "process_to_first_frame_ms": 521.014484
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 179.625405,
+        "dispatch": {
+          "median_ms": 0.05097,
+          "min_ms": 0.037696,
+          "max_ms": 0.23074,
+          "p95_ms": 0.170852
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.5286705000000005,
+          "min_ms": 3.605164,
+          "max_ms": 7.394761,
+          "p95_ms": 7.310145
+        },
+        "process_peak_rss_kib": 120684,
+        "process_to_first_frame_ms": 376.17417
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 254.279624,
+        "dispatch": {
+          "median_ms": 0.048181,
+          "min_ms": 0.037015,
+          "max_ms": 0.116191,
+          "p95_ms": 0.086637
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.077370500000001,
+          "min_ms": 3.275398,
+          "max_ms": 11.223595,
+          "p95_ms": 9.441257
+        },
+        "process_peak_rss_kib": 120820,
+        "process_to_first_frame_ms": 744.644229
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 224.285672,
+        "dispatch": {
+          "median_ms": 0.0625475,
+          "min_ms": 0.050514,
+          "max_ms": 0.444706,
+          "p95_ms": 0.399198
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.75573,
+          "min_ms": 3.911837,
+          "max_ms": 15.29068,
+          "p95_ms": 14.065304
+        },
+        "process_peak_rss_kib": 120936,
+        "process_to_first_frame_ms": 493.741938
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 229.913317,
+        "dispatch": {
+          "median_ms": 0.058797,
+          "min_ms": 0.04752,
+          "max_ms": 0.17634,
+          "p95_ms": 0.167777
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.5348695,
+          "min_ms": 3.867681,
+          "max_ms": 7.567304,
+          "p95_ms": 6.781527
+        },
+        "process_peak_rss_kib": 117640,
+        "process_to_first_frame_ms": 486.241566
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 226.262965,
+        "dispatch": {
+          "median_ms": 0.068796,
+          "min_ms": 0.051776,
+          "max_ms": 2.16381,
+          "p95_ms": 0.159385
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.8718365,
+          "min_ms": 3.618924,
+          "max_ms": 16.319826,
+          "p95_ms": 12.684628
+        },
+        "process_peak_rss_kib": 120784,
+        "process_to_first_frame_ms": 606.219929
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 213.702115,
+        "dispatch": {
+          "median_ms": 0.058566,
+          "min_ms": 0.046679,
+          "max_ms": 0.61746,
+          "p95_ms": 0.139936
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.568314,
+          "min_ms": 3.770648,
+          "max_ms": 9.179552,
+          "p95_ms": 6.718755
+        },
+        "process_peak_rss_kib": 120852,
+        "process_to_first_frame_ms": 421.700132
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 197.751062,
+        "dispatch": {
+          "median_ms": 0.0641445,
+          "min_ms": 0.049173,
+          "max_ms": 0.367692,
+          "p95_ms": 0.189519
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.627155999999999,
+          "min_ms": 3.862464,
+          "max_ms": 6.443177,
+          "p95_ms": 6.186029
+        },
+        "process_peak_rss_kib": 120472,
+        "process_to_first_frame_ms": 475.910681
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 231.375823,
+        "dispatch": {
+          "median_ms": 0.0608195,
+          "min_ms": 0.042783,
+          "max_ms": 0.289026,
+          "p95_ms": 0.187136
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.948449500000001,
+          "min_ms": 3.525517,
+          "max_ms": 10.794392,
+          "p95_ms": 8.192977
+        },
+        "process_peak_rss_kib": 120716,
+        "process_to_first_frame_ms": 435.102112
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 181.354813,
+        "dispatch": {
+          "median_ms": 0.06718350000000001,
+          "min_ms": 0.042343,
+          "max_ms": 0.145865,
+          "p95_ms": 0.143111
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.5187655,
+          "min_ms": 3.696719,
+          "max_ms": 7.003103,
+          "p95_ms": 6.403911
+        },
+        "process_peak_rss_kib": 120588,
+        "process_to_first_frame_ms": 419.448353
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 303.051489,
+        "dispatch": {
+          "median_ms": 0.0484415,
+          "min_ms": 0.041992,
+          "max_ms": 0.303457,
+          "p95_ms": 0.075612
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.7282504999999997,
+          "min_ms": 3.232925,
+          "max_ms": 5.634396,
+          "p95_ms": 5.0335
+        },
+        "process_peak_rss_kib": 120832,
+        "process_to_first_frame_ms": 527.667531
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 196.127894,
+        "dispatch": {
+          "median_ms": 0.06623799999999999,
+          "min_ms": 0.0474,
+          "max_ms": 0.382473,
+          "p95_ms": 0.15649
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.7924045,
+          "min_ms": 3.647948,
+          "max_ms": 8.714326,
+          "p95_ms": 8.362668
+        },
+        "process_peak_rss_kib": 120848,
+        "process_to_first_frame_ms": 420.940622
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 193.059145,
+        "dispatch": {
+          "median_ms": 0.054114499999999996,
+          "min_ms": 0.043444,
+          "max_ms": 0.227024,
+          "p95_ms": 0.217911
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.1067985,
+          "min_ms": 3.51352,
+          "max_ms": 7.058615,
+          "p95_ms": 6.68174
+        },
+        "process_peak_rss_kib": 120728,
+        "process_to_first_frame_ms": 653.570543
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 187.197806,
+        "dispatch": {
+          "median_ms": 0.0721115,
+          "min_ms": 0.043865,
+          "max_ms": 1.925168,
+          "p95_ms": 0.190261
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.2660184999999995,
+          "min_ms": 3.557393,
+          "max_ms": 166.532764,
+          "p95_ms": 23.24881
+        },
+        "process_peak_rss_kib": 120528,
+        "process_to_first_frame_ms": 380.687385
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 385.671166,
+        "dispatch": {
+          "median_ms": 0.0534185,
+          "min_ms": 0.04042,
+          "max_ms": 0.140056,
+          "p95_ms": 0.103753
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.062799500000001,
+          "min_ms": 3.405209,
+          "max_ms": 7.128417,
+          "p95_ms": 5.788723
+        },
+        "process_peak_rss_kib": 120660,
+        "process_to_first_frame_ms": 592.805439
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 268.430484,
+        "dispatch": {
+          "median_ms": 0.0505545,
+          "min_ms": 0.041401,
+          "max_ms": 0.249117,
+          "p95_ms": 0.101529
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.0371559999999995,
+          "min_ms": 3.436966,
+          "max_ms": 5.672502,
+          "p95_ms": 5.43394
+        },
+        "process_peak_rss_kib": 120688,
+        "process_to_first_frame_ms": 793.330215
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 176.428971,
+        "dispatch": {
+          "median_ms": 0.0574645,
+          "min_ms": 0.046108,
+          "max_ms": 0.2981,
+          "p95_ms": 0.277789
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.3662665,
+          "min_ms": 3.618524,
+          "max_ms": 5.949721,
+          "p95_ms": 5.602899
+        },
+        "process_peak_rss_kib": 117488,
+        "process_to_first_frame_ms": 386.897159
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 228.778894,
+        "dispatch": {
+          "median_ms": 0.047125,
+          "min_ms": 0.039297,
+          "max_ms": 0.098505,
+          "p95_ms": 0.066608
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.7442645,
+          "min_ms": 3.18797,
+          "max_ms": 5.58922,
+          "p95_ms": 5.501841
+        },
+        "process_peak_rss_kib": 120808,
+        "process_to_first_frame_ms": 438.989923
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 178.545065,
+        "dispatch": {
+          "median_ms": 0.0510305,
+          "min_ms": 0.04056,
+          "max_ms": 0.170211,
+          "p95_ms": 0.136211
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.0499295,
+          "min_ms": 3.209671,
+          "max_ms": 7.296115,
+          "p95_ms": 5.827871
+        },
+        "process_peak_rss_kib": 120804,
+        "process_to_first_frame_ms": 395.250466
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 180.626328,
+        "dispatch": {
+          "median_ms": 0.059457499999999996,
+          "min_ms": 0.04798,
+          "max_ms": 0.1697,
+          "p95_ms": 0.130442
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.5653095,
+          "min_ms": 3.505398,
+          "max_ms": 7.492665,
+          "p95_ms": 7.17698
+        },
+        "process_peak_rss_kib": 120908,
+        "process_to_first_frame_ms": 411.263897
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 171.392788,
+        "dispatch": {
+          "median_ms": 0.058290999999999996,
+          "min_ms": 0.050664,
+          "max_ms": 0.388303,
+          "p95_ms": 0.222709
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.7209045,
+          "min_ms": 3.614608,
+          "max_ms": 7.697808,
+          "p95_ms": 5.889041
+        },
+        "process_peak_rss_kib": 120824,
+        "process_to_first_frame_ms": 375.568048
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 163.564247,
+        "dispatch": {
+          "median_ms": 0.0453015,
+          "min_ms": 0.038437,
+          "max_ms": 0.081039,
+          "p95_ms": 0.066278
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.573378,
+          "min_ms": 3.049645,
+          "max_ms": 8.032079,
+          "p95_ms": 5.947326
+        },
+        "process_peak_rss_kib": 120732,
+        "process_to_first_frame_ms": 394.431584
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 162.996992,
+        "dispatch": {
+          "median_ms": 0.043678999999999996,
+          "min_ms": 0.037365,
+          "max_ms": 0.069853,
+          "p95_ms": 0.056283
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.5497069999999997,
+          "min_ms": 3.135152,
+          "max_ms": 6.303522,
+          "p95_ms": 5.071085
+        },
+        "process_peak_rss_kib": 120736,
+        "process_to_first_frame_ms": 350.93337
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 186.977551,
+        "dispatch": {
+          "median_ms": 0.045262,
+          "min_ms": 0.038317,
+          "max_ms": 0.091014,
+          "p95_ms": 0.069142
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.917485,
+          "min_ms": 3.45282,
+          "max_ms": 6.291344,
+          "p95_ms": 5.709787
+        },
+        "process_peak_rss_kib": 120680,
+        "process_to_first_frame_ms": 479.336431
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 187.65564,
+        "dispatch": {
+          "median_ms": 0.0532735,
+          "min_ms": 0.04119,
+          "max_ms": 0.154428,
+          "p95_ms": 0.133927
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.0835595,
+          "min_ms": 3.451088,
+          "max_ms": 7.242987,
+          "p95_ms": 7.071014
+        },
+        "process_peak_rss_kib": 120768,
+        "process_to_first_frame_ms": 408.388053
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 163.65419,
+        "dispatch": {
+          "median_ms": 0.051496,
+          "min_ms": 0.042312,
+          "max_ms": 0.247335,
+          "p95_ms": 0.140147
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.8426945,
+          "min_ms": 3.42562,
+          "max_ms": 5.566335,
+          "p95_ms": 5.557983
+        },
+        "process_peak_rss_kib": 121060,
+        "process_to_first_frame_ms": 351.333615
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 164.734232,
+        "dispatch": {
+          "median_ms": 0.0627775,
+          "min_ms": 0.051596,
+          "max_ms": 0.097283,
+          "p95_ms": 0.089732
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.4346125,
+          "min_ms": 3.583091,
+          "max_ms": 8.442285,
+          "p95_ms": 5.713944
+        },
+        "process_peak_rss_kib": 120708,
+        "process_to_first_frame_ms": 366.106292
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 192.547857,
+        "dispatch": {
+          "median_ms": 0.063964,
+          "min_ms": 0.052877,
+          "max_ms": 0.125175,
+          "p95_ms": 0.101179
+        },
+        "dispatch_repaint": {
+          "median_ms": 4.410652000000001,
+          "min_ms": 3.612785,
+          "max_ms": 9.676144,
+          "p95_ms": 9.100986
+        },
+        "process_peak_rss_kib": 120740,
+        "process_to_first_frame_ms": 428.466996
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 218.340919,
+        "dispatch": {
+          "median_ms": 0.095476,
+          "min_ms": 0.065857,
+          "max_ms": 0.223719,
+          "p95_ms": 0.194787
+        },
+        "dispatch_repaint": {
+          "median_ms": 6.105956,
+          "min_ms": 4.475608,
+          "max_ms": 9.292108,
+          "p95_ms": 8.700636
+        },
+        "process_peak_rss_kib": 120512,
+        "process_to_first_frame_ms": 448.693093
+      },
+      {
+        "backend": "Qt offscreen",
+        "mode": "headless_no_compositor",
+        "native_png": true,
+        "viewport": [
+          1080,
+          740
+        ],
+        "input_size": [
+          1920,
+          1080
+        ],
+        "scale": 1,
+        "first_frame_ms": 198.864392,
+        "dispatch": {
+          "median_ms": 0.048812,
+          "min_ms": 0.038517,
+          "max_ms": 0.138555,
+          "p95_ms": 0.114469
+        },
+        "dispatch_repaint": {
+          "median_ms": 3.9934465,
+          "min_ms": 3.28322,
+          "max_ms": 6.35613,
+          "p95_ms": 5.554107
+        },
+        "process_peak_rss_kib": 120836,
+        "process_to_first_frame_ms": 420.367412
+      }
+    ],
+    "iced": [
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 54.196,
+        "dispatch": {
+          "median_ms": 0.0504,
+          "p95_ms": 0.0719
+        },
+        "dispatch_repaint": {
+          "median_ms": 10.798,
+          "p95_ms": 12.77
+        },
+        "process_peak_rss_kib": 30264,
+        "process_to_first_frame_ms": 57.14808
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 59.407,
+        "dispatch": {
+          "median_ms": 0.053,
+          "p95_ms": 0.1088
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.117,
+          "p95_ms": 16.241
+        },
+        "process_peak_rss_kib": 30264,
+        "process_to_first_frame_ms": 61.877081
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 117.802,
+        "dispatch": {
+          "median_ms": 0.0562,
+          "p95_ms": 0.1377
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.104,
+          "p95_ms": 17.155
+        },
+        "process_peak_rss_kib": 30136,
+        "process_to_first_frame_ms": 120.984464
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 79.832,
+        "dispatch": {
+          "median_ms": 0.0756,
+          "p95_ms": 0.1544
+        },
+        "dispatch_repaint": {
+          "median_ms": 15.74,
+          "p95_ms": 18.835
+        },
+        "process_peak_rss_kib": 30456,
+        "process_to_first_frame_ms": 82.534622
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 59.168,
+        "dispatch": {
+          "median_ms": 0.0596,
+          "p95_ms": 0.0869
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.182,
+          "p95_ms": 17.974
+        },
+        "process_peak_rss_kib": 30456,
+        "process_to_first_frame_ms": 61.881307
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 62.755,
+        "dispatch": {
+          "median_ms": 0.0617,
+          "p95_ms": 0.5814
+        },
+        "dispatch_repaint": {
+          "median_ms": 15.87,
+          "p95_ms": 34.09
+        },
+        "process_peak_rss_kib": 30136,
+        "process_to_first_frame_ms": 65.869426
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 73.77,
+        "dispatch": {
+          "median_ms": 0.0612,
+          "p95_ms": 0.1537
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.92,
+          "p95_ms": 56.748
+        },
+        "process_peak_rss_kib": 30264,
+        "process_to_first_frame_ms": 76.955519
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 199.594,
+        "dispatch": {
+          "median_ms": 0.06,
+          "p95_ms": 0.1854
+        },
+        "dispatch_repaint": {
+          "median_ms": 13.243,
+          "p95_ms": 23.664
+        },
+        "process_peak_rss_kib": 30136,
+        "process_to_first_frame_ms": 214.897216
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 54.591,
+        "dispatch": {
+          "median_ms": 0.0505,
+          "p95_ms": 0.1052
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.046,
+          "p95_ms": 13.859
+        },
+        "process_peak_rss_kib": 30376,
+        "process_to_first_frame_ms": 57.60193
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 55.064,
+        "dispatch": {
+          "median_ms": 0.0533,
+          "p95_ms": 0.1161
+        },
+        "dispatch_repaint": {
+          "median_ms": 10.9,
+          "p95_ms": 13.874
+        },
+        "process_peak_rss_kib": 30328,
+        "process_to_first_frame_ms": 57.308497
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 67.437,
+        "dispatch": {
+          "median_ms": 0.0613,
+          "p95_ms": 0.0945
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.551,
+          "p95_ms": 15.02
+        },
+        "process_peak_rss_kib": 30264,
+        "process_to_first_frame_ms": 70.969154
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 59.475,
+        "dispatch": {
+          "median_ms": 0.0582,
+          "p95_ms": 0.0959
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.885,
+          "p95_ms": 15.948
+        },
+        "process_peak_rss_kib": 30588,
+        "process_to_first_frame_ms": 62.546584
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 59.58,
+        "dispatch": {
+          "median_ms": 0.0494,
+          "p95_ms": 0.0653
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.061,
+          "p95_ms": 12.522
+        },
+        "process_peak_rss_kib": 30328,
+        "process_to_first_frame_ms": 62.683751
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 59.971,
+        "dispatch": {
+          "median_ms": 0.0521,
+          "p95_ms": 0.0676
+        },
+        "dispatch_repaint": {
+          "median_ms": 10.749,
+          "p95_ms": 12.296
+        },
+        "process_peak_rss_kib": 30456,
+        "process_to_first_frame_ms": 62.660447
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 75.512,
+        "dispatch": {
+          "median_ms": 0.0563,
+          "p95_ms": 0.1302
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.585,
+          "p95_ms": 15.482
+        },
+        "process_peak_rss_kib": 30324,
+        "process_to_first_frame_ms": 78.802201
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 61.5,
+        "dispatch": {
+          "median_ms": 0.0596,
+          "p95_ms": 0.1361
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.387,
+          "p95_ms": 14.885
+        },
+        "process_peak_rss_kib": 30456,
+        "process_to_first_frame_ms": 64.173276
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 68.106,
+        "dispatch": {
+          "median_ms": 0.0563,
+          "p95_ms": 0.1222
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.501,
+          "p95_ms": 15.86
+        },
+        "process_peak_rss_kib": 30372,
+        "process_to_first_frame_ms": 70.620229
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 51.679,
+        "dispatch": {
+          "median_ms": 0.0575,
+          "p95_ms": 0.9544
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.29,
+          "p95_ms": 39.99
+        },
+        "process_peak_rss_kib": 30140,
+        "process_to_first_frame_ms": 55.451219
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 55.982,
+        "dispatch": {
+          "median_ms": 0.052,
+          "p95_ms": 0.1178
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.119,
+          "p95_ms": 14.941
+        },
+        "process_peak_rss_kib": 30584,
+        "process_to_first_frame_ms": 58.312778
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 54.223,
+        "dispatch": {
+          "median_ms": 0.0565,
+          "p95_ms": 0.6391
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.441,
+          "p95_ms": 17.796
+        },
+        "process_peak_rss_kib": 30584,
+        "process_to_first_frame_ms": 56.878043
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 59.593,
+        "dispatch": {
+          "median_ms": 0.0546,
+          "p95_ms": 0.1241
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.389,
+          "p95_ms": 13.233
+        },
+        "process_peak_rss_kib": 30716,
+        "process_to_first_frame_ms": 62.415936
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 54.082,
+        "dispatch": {
+          "median_ms": 0.0537,
+          "p95_ms": 0.5757
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.545,
+          "p95_ms": 53.014
+        },
+        "process_peak_rss_kib": 30324,
+        "process_to_first_frame_ms": 56.520036
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 57.123,
+        "dispatch": {
+          "median_ms": 0.0546,
+          "p95_ms": 0.0787
+        },
+        "dispatch_repaint": {
+          "median_ms": 11.317,
+          "p95_ms": 13.01
+        },
+        "process_peak_rss_kib": 30328,
+        "process_to_first_frame_ms": 60.069647
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 54.319,
+        "dispatch": {
+          "median_ms": 0.0597,
+          "p95_ms": 1.0545
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.098,
+          "p95_ms": 94.805
+        },
+        "process_peak_rss_kib": 30580,
+        "process_to_first_frame_ms": 56.702294
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 61.355,
+        "dispatch": {
+          "median_ms": 0.0521,
+          "p95_ms": 0.0728
+        },
+        "dispatch_repaint": {
+          "median_ms": 10.593,
+          "p95_ms": 13.321
+        },
+        "process_peak_rss_kib": 30264,
+        "process_to_first_frame_ms": 64.699543
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 54.421,
+        "dispatch": {
+          "median_ms": 0.0638,
+          "p95_ms": 0.1822
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.844,
+          "p95_ms": 23.428
+        },
+        "process_peak_rss_kib": 30712,
+        "process_to_first_frame_ms": 56.649846
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 58.225,
+        "dispatch": {
+          "median_ms": 0.0612,
+          "p95_ms": 0.1239
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.516,
+          "p95_ms": 13.952
+        },
+        "process_peak_rss_kib": 30396,
+        "process_to_first_frame_ms": 60.836617
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 56.294,
+        "dispatch": {
+          "median_ms": 0.0611,
+          "p95_ms": 0.1425
+        },
+        "dispatch_repaint": {
+          "median_ms": 13.072,
+          "p95_ms": 14.767
+        },
+        "process_peak_rss_kib": 30264,
+        "process_to_first_frame_ms": 64.240828
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 68.69,
+        "dispatch": {
+          "median_ms": 0.0603,
+          "p95_ms": 0.4424
+        },
+        "dispatch_repaint": {
+          "median_ms": 13.152,
+          "p95_ms": 45.171
+        },
+        "process_peak_rss_kib": 30268,
+        "process_to_first_frame_ms": 72.882922
+      },
+      {
+        "input_size": [
+          1920,
+          1080
+        ],
+        "first_frame_ms": 83.693,
+        "dispatch": {
+          "median_ms": 0.0593,
+          "p95_ms": 0.1175
+        },
+        "dispatch_repaint": {
+          "median_ms": 12.265,
+          "p95_ms": 15.817
+        },
+        "process_peak_rss_kib": 30376,
+        "process_to_first_frame_ms": 94.988989
+      }
+    ]
+  },
+  "summary": {
+    "qt": {
+      "first_frame_ms": 192.80350099999998,
+      "process_to_first_frame_ms": 425.083564,
+      "drag_dispatch_ms": 0.0557895,
+      "drag_to_rgba_ms": 4.3161425,
+      "drag_to_rgba_p95_ms": 6.29497,
+      "peak_rss_kib": 120738.0
+    },
+    "iced": {
+      "first_frame_ms": 59.5275,
+      "process_to_first_frame_ms": 62.6035155,
+      "drag_dispatch_ms": 0.057,
+      "drag_to_rgba_ms": 11.565000000000001,
+      "drag_to_rgba_p95_ms": 15.8385,
+      "peak_rss_kib": 30328.0
+    }
+  }
+}

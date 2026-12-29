@@ -280,3 +280,7 @@ Primary references: [iced canvas](https://docs.rs/iced/0.14.0/iced/widget/canvas
 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html),
 [XDG Request](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html),
 [arboard clipboard ownership](https://docs.rs/arboard/latest/arboard/struct.Clipboard.html).
+
+## Further renderer qualification
+
+See [integrated 4K/1080p comparison](RENDERER-OPTIMIZATION-RESULTS.md), [CPU retained-damage analysis](CPU-RENDER-PROFILE.md), [optional GPU backend qualification](GPU-RENDERER.md), and [competitor measurement protocol](benchmarks/COMPETITOR-PROTOCOL.md). The [canonical fixtures](benchmarks/fixtures/README.md) include 4K and 1080p synthetic sources. Native Hyprland first-observed-window sampling has a [separate opt-in runner](benchmarks/native-startup-readme.md); no physical results are claimed.

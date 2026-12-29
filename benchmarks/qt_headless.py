@@ -4,7 +4,7 @@
 Uses a private offscreen Qt window, never a compositor, screen capture or real
 clipboard. Measures the real Window's first 1080x740 RGBA frame and the input
 and full-repaint cost of 30 crop drag mouse moves. No PNG encoding in repaint.
-Run in a fresh process for each first-frame/RSS sample; use the same local 4K PNG
+Run in a fresh process for each first-frame/RSS sample; use the same local 4K or 1080p PNG
 as the iced proof. Set PYTHONPATH to the reference RC1 installation (including
 its optional native encoder) when comparing packaged behavior.
 """
@@ -60,7 +60,8 @@ def measure(source: Path, count: int, state: Path):
     first_ms = elapsed(start)
     if os.environ.get("PENTAD_BENCH_READY") == "1":
         print("PENTAD_READY", flush=True)
-    assert w.document.state['width'] == 3840 and w.document.state['height'] == 2160
+    dims = (w.document.state['width'], w.document.state['height'])
+    assert dims in ((3840, 2160), (1920, 1080))
     assert w.size().width() == 1080 and w.size().height() == 740
     assert len(first) == 1080 * 740 * 4
     w.switch_mode('crop')
@@ -98,7 +99,7 @@ def measure(source: Path, count: int, state: Path):
                     max_ms=max(rows), p95_ms=sorted(rows)[round((len(rows)-1)*.95)])
     return dict(backend='Qt offscreen', mode='headless_no_compositor',
                 native_png=bool(native_png._library()), viewport=[1080,740],
-                input_size=[3840,2160], scale=1, first_frame_ms=first_ms,
+                input_size=list(dims), scale=1, first_frame_ms=first_ms,
                 dispatch=stats(dispatch), dispatch_repaint=stats(repaint),
                 process_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 

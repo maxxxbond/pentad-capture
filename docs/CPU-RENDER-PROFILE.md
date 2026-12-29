@@ -57,8 +57,8 @@ with these retained-paint numbers.
 
 ## Paired instrumented matrix
 
-Baseline source `7945e6d` (the production code from merged Capture revision
-`c109173`, plus the profiler only); optimized source `6f5ad42` (production
+Baseline source [`76bafdda`](https://github.com/maxxxbond/pentad-capture/commit/76bafdda61c0407525abc31f1fd1a63e319ff5ef) (tree `eb6fc20d`, local measurement commit `7945e6d`; production code from merged Capture
+revision `c109173` plus the profiler only); optimized source [`9baef723`](https://github.com/maxxxbond/pentad-capture/commit/9baef72393ebe20c295052c83158dbada205c495) (tree `062ea8ce`, local measurement commit `6f5ad42`; production
 changes and the two-buffer regression proof). Later proof/doc additions do not
 change production code. Both proof binaries optimized with `--features proof`,
 `CARGO_PROFILE_RELEASE_LTO=false`; same synthetic 3840×2160 source checksum,

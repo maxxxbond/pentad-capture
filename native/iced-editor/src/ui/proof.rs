@@ -108,6 +108,9 @@ struct Screen<'a> {
 }
 impl<'a> Screen<'a> {
     fn new(e: &'a Editor) -> Self {
+        Self::with_backend(e, "tiny-skia")
+    }
+    fn with_backend(e: &'a Editor, backend: &str) -> Self {
         iced_test::renderer::graphics::text::font_system()
             .write()
             .unwrap()
@@ -115,9 +118,10 @@ impl<'a> Screen<'a> {
         let mut renderer = block_on(<Renderer as Headless>::new(
             appearance::FAMILY,
             Pixels(16.),
-            Some("tiny-skia"),
+            Some(backend),
         ))
-        .expect("software renderer");
+        .unwrap_or_else(|| panic!("requested {backend} renderer unavailable"));
+        assert_eq!(renderer.name(), backend, "backend selection fell back");
         let tree = UserInterface::build(e.view(), e.size, Default::default(), &mut renderer);
         Self {
             tree,
@@ -2049,7 +2053,7 @@ fn image_actions_require_capabilities_and_explicit_service_dispatch() {
 }
 
 #[test]
-#[ignore = "opt-in: PENTAD_CAPTURE_BENCH_SCENE must point to the documented synthetic 4K scene"]
+#[ignore = "opt-in: PENTAD_CAPTURE_BENCH_SCENE must point to a documented synthetic 4K or 1080p scene"]
 fn headless_4k_trace() {
     let path = PathBuf::from(
         std::env::var_os("PENTAD_CAPTURE_BENCH_SCENE").expect("path to the synthetic desktop.png"),
@@ -2058,7 +2062,10 @@ fn headless_4k_trace() {
     let mut e = Editor::new();
     let _ = e.update(Message::Resize(Size::new(1080., 740.)));
     let doc = Document::open_png(&path).unwrap();
-    assert_eq!(doc.original_size(), (3840, 2160));
+    let (sw, sh) = doc.original_size();
+    assert!(matches!((sw, sh), (3840, 2160) | (1920, 1080)));
+    let xscale = sw as f32 / 3840.;
+    let yscale = sh as f32 / 2160.;
     e.install(doc, "Synthetic.png".into());
     let mut view = Screen::new(&e);
     let theme = Theme::Dark;
@@ -2075,7 +2082,7 @@ fn headless_4k_trace() {
     let c = original_rect(e.doc.as_ref().unwrap());
     let fit = picture(view.viewport(), c);
     black_box(view.frame(&theme, 1.)); // warm the displayed picture
-    view.point(project(fit, c, 600.25, 420.25));
+    view.point(project(fit, c, 600.25 * xscale, 420.25 * yscale));
     assert_eq!(view.press(), event::Status::Captured);
     // Both clients start timing with an already-active and rendered drag. Qt's
     // offscreen reference warms a frame immediately after its mouse press too.
@@ -2086,8 +2093,8 @@ fn headless_4k_trace() {
         let location = project(
             fit,
             c,
-            2200.25 + (i % 5) as f32 * 24.,
-            1320.25 + (i % 7) as f32 * 14.,
+            (2200.25 + (i % 5) as f32 * 24.) * xscale,
+            (1320.25 + (i % 7) as f32 * 14.) * yscale,
         );
         let t = Instant::now();
         assert_eq!(view.point(location), event::Status::Captured);
@@ -2107,12 +2114,12 @@ fn headless_4k_trace() {
     let ms = std::mem::take(&mut view.messages);
     drop(view);
     apply(&mut e, ms);
-    assert!(e.doc.as_ref().unwrap().crop_bounds().width < 3840);
+    assert!(e.doc.as_ref().unwrap().crop_bounds().width < sw);
     dispatch.sort_by(f64::total_cmp);
     completed.sort_by(f64::total_cmp);
     // p50 = midpoint of the two central samples; p95 = nearest rank 29 of 30.
     println!(
-        "iced4k mode={} viewport=1080x740@1 scene=3840x2160 moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={:.4} dispatch_p95_ms={:.4} move_to_rgba_p50_ms={:.3} move_to_rgba_p95_ms={:.3} process_peak_kib={peak:?}",
+        "iced4k mode={} viewport=1080x740@1 scene={sw}x{sh} moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={:.4} dispatch_p95_ms={:.4} move_to_rgba_p50_ms={:.3} move_to_rgba_p95_ms={:.3} process_peak_kib={peak:?}",
         if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -2678,4 +2685,211 @@ fn cached_frame_and_raster_refresh_after_crop_resize_dpi_and_document_replacemen
     apply(&mut e, messages);
     let crop = e.doc.as_ref().unwrap().crop_bounds();
     assert!(crop.width < 1600 && crop.height < 2400);
+}
+
+// Deliberately separate from the historical CPU-only trace. Both explicit
+// backends use the same production tree, fixture, events, and snapshot boundary.
+// A request for an unavailable backend fails; a silent fallback cannot enter
+// the comparison. The environment also determines whether wgpu is software.
+fn populate_benchmark_layers(doc: &mut Document) {
+    use crate::annotation::{AnnotationKind as K, Geometry as G, Style};
+    let rect = |x, y, width, height| PixelRect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let base = Style {
+        color: [236, 90, 100, 255],
+        stroke: 12.,
+        font_size: 56.,
+        block: 18,
+        ..Style::default()
+    };
+    for (kind, geometry, style) in [
+        (
+            K::Brush,
+            G::Path(vec![(260., 250.), (420., 360.), (670., 260.), (730., 360.)]),
+            base,
+        ),
+        (
+            K::Highlight,
+            G::Box(rect(1050, 250, 460, 100)),
+            Style {
+                color: [255, 230, 60, 255],
+                ..base
+            },
+        ),
+        (
+            K::Line,
+            G::Path(vec![(300., 600.), (650., 750.), (920., 680.)]),
+            Style {
+                dashed: true,
+                ..base
+            },
+        ),
+        (
+            K::Arrow,
+            G::Path(vec![(1300., 600.), (1650., 825.)]),
+            Style {
+                end: Cap::Arrow,
+                ..base
+            },
+        ),
+        (K::Rectangle, G::Box(rect(1900, 400, 560, 400)), base),
+        (K::Ellipse, G::Box(rect(2700, 420, 460, 330)), base),
+        (
+            K::Text,
+            G::Text {
+                position: (360., 1020.),
+                value: "Pentad Capture • 4K".into(),
+            },
+            base,
+        ),
+        (
+            K::Step,
+            G::Step {
+                position: (1100., 1080.),
+                number: 1,
+            },
+            base,
+        ),
+        (K::Blur, G::Box(rect(1500, 1000, 500, 380)), base),
+        (K::Spotlight, G::Box(rect(2100, 950, 850, 500)), base),
+        (K::Redact, G::Box(rect(2000, 1540, 400, 170)), base),
+    ] {
+        assert!(doc.add_layer(kind, geometry, style).is_ok());
+    }
+}
+
+#[test]
+#[ignore = "opt-in cross-renderer 4K matrix; requires a synthetic scene and, for wgpu, a working adapter"]
+fn headless_backend_trace() {
+    let path =
+        PathBuf::from(std::env::var_os("PENTAD_CAPTURE_BENCH_SCENE").expect("synthetic 4K PNG"));
+    let backend =
+        std::env::var("PENTAD_CAPTURE_BENCH_BACKEND").expect("explicit tiny-skia or wgpu");
+    assert!(matches!(backend.as_str(), "tiny-skia" | "wgpu"));
+    let scene = std::env::var("PENTAD_CAPTURE_BENCH_LAYERS").expect("explicit 0 or 11");
+    assert!(matches!(scene.as_str(), "0" | "11"));
+    let scale: f32 = std::env::var("PENTAD_CAPTURE_BENCH_SCALE")
+        .expect("explicit scale")
+        .parse()
+        .unwrap();
+    assert!([1., 1.25, 1.5, 2.].contains(&scale));
+    let start = Instant::now();
+    let mut e = Editor::new();
+    let _ = e.update(Message::Resize(Size::new(1080., 740.)));
+    // Set the scale exactly as the window-event path would before the first frame.
+    e.preview_scale = scale;
+    let mut doc = Document::open_png(&path).unwrap();
+    assert_eq!(doc.original_size(), (3840, 2160));
+    if scene == "11" {
+        populate_benchmark_layers(&mut doc);
+    }
+    let layers = doc.layers().len();
+    assert_eq!(layers, scene.parse::<usize>().unwrap());
+    e.install(doc, "Synthetic.png".into());
+    let mut view = Screen::with_backend(&e, &backend);
+    let theme = Theme::Dark;
+    let initial = view.frame(&theme, scale);
+    let first_ms = start.elapsed().as_secs_f64() * 1000.;
+    black_box(initial);
+    println!("PENTAD_READY");
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    view.click("crop");
+    let (cache, renderer, messages) = view.finish();
+    apply(&mut e, messages);
+    let mut view = Screen::reused(&e, cache, renderer);
+    let c = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), c);
+    black_box(view.frame(&theme, scale));
+    view.point(project(fit, c, 600.25, 420.25));
+    assert_eq!(view.press(), event::Status::Captured);
+    black_box(view.frame(&theme, scale));
+    let mut dispatch = Vec::new();
+    let mut completed = Vec::new();
+    let mut checksum: u64 = 0;
+    let mut colors = std::collections::BTreeSet::new();
+    // Capture a few samples outside timing to catch trivially blank output.
+    // Full screenshot data is black-boxed; both backends have the same readback.
+    for i in 0..30 {
+        let location = project(
+            fit,
+            c,
+            2200.25 + (i % 5) as f32 * 24.,
+            1320.25 + (i % 7) as f32 * 14.,
+        );
+        let t = Instant::now();
+        assert_eq!(view.point(location), event::Status::Captured);
+        dispatch.push(t.elapsed().as_secs_f64() * 1000.);
+        let frame = view.frame(&theme, scale);
+        completed.push(t.elapsed().as_secs_f64() * 1000.);
+        // Sample real rendered pixels, and assert frames are not empty or uniform.
+        for p in [
+            fit.center(),
+            project(fit, c, 900., 700.),
+            project(fit, c, 3000., 1700.),
+        ] {
+            let px = sample(&frame, p);
+            colors.insert(px);
+            checksum = checksum.wrapping_add(u32::from_le_bytes(px) as u64);
+        }
+        black_box(frame);
+        assert!(view.messages.is_empty());
+    }
+    assert!(colors.len() > 1, "uniform rendered samples");
+    let peak = fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+        s.lines()
+            .find(|l| l.starts_with("VmHWM:"))
+            .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+    });
+    assert_eq!(view.release(), event::Status::Captured);
+    let messages = std::mem::take(&mut view.messages);
+    drop(view);
+    apply(&mut e, messages);
+    let d = e.doc.as_ref().unwrap();
+    assert!(d.crop_bounds().width < 3840);
+    assert_eq!(d.layers().len(), layers);
+    println!("raw_dispatch_ms {dispatch:?}\nraw_move_to_rgba_ms {completed:?}");
+    let sorted = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        ((v[14] + v[15]) / 2., v[28])
+    };
+    let (dispatch50, dispatch95) = sorted(dispatch);
+    let (complete50, complete95) = sorted(completed);
+    // Report timings alongside all unrounded per-event samples above.
+    println!(
+        "backend4k backend={backend} layers={layers} scale={scale} mode={} viewport=1080x740 scene=3840x2160 moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={dispatch50:.4} dispatch_p95_ms={dispatch95:.4} move_to_rgba_p50_ms={complete50:.3} move_to_rgba_p95_ms={complete95:.3} process_peak_kib={peak:?} sample_checksum={checksum}",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "opt-in adapter identity probe; run separately from timed process"]
+fn probe_wgpu_adapter() {
+    use iced::wgpu;
+    // Same instance/selection settings as iced_wgpu 0.14 Headless::new.
+    let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends,
+        flags: wgpu::InstanceFlags::empty(),
+        ..wgpu::InstanceDescriptor::default()
+    });
+    let available = instance.enumerate_adapters(backends);
+    for adapter in &available {
+        println!("available_adapter {:?}", adapter.get_info());
+    }
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+    }))
+    .expect("requested wgpu adapter unavailable");
+    println!("selected_adapter {:?}", adapter.get_info());
 }
