@@ -33,6 +33,7 @@ prepare() {
 build() {
   cd "${pkgname}-${pkgver}"
   export CARGO_HOME="$srcdir/cargo-home" CARGO_NET_OFFLINE=true
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${srcdir}=/usr/src/${pkgname}"
   # The CPU renderer is explicit for this alpha. Do not silently enable GPU.
   cargo build --frozen --release --jobs 2 --manifest-path native/iced-editor/Cargo.toml --bin pentad-capture-iced
 }

@@ -5,14 +5,25 @@ set -euo pipefail
 binary=/usr/bin/pentad-capture-iced
 work=$(mktemp -d)
 pid=
+wm=
 cleanup() {
   if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  if [[ -n $wm ]]; then kill "$wm" 2>/dev/null || true; wait "$wm" 2>/dev/null || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 export PENTAD_CAPTURE_THEME=dark
+export LC_ALL=C.UTF-8
 unset WAYLAND_DISPLAY
+export XDG_SESSION_TYPE=x11
 export WINIT_UNIX_BACKEND=x11
+# Use a minimal actual window manager rather than rely on unmanaged Xvfb windows.
+openbox --sm-disable >"$work/wm.log" 2>&1 &
+wm=$!
+for ((n=0; n<30; n++)); do
+  if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"; then break; fi
+  sleep .1
+done
 python - "$work/sample.png" <<'PY'
 from PIL import Image
 import sys
@@ -27,23 +38,36 @@ pid=$!
 wid=
 for ((n=0; n<120; n++)); do
   if ! kill -0 "$pid" 2>/dev/null; then cat "$work/editor.log"; exit 1; fi
-  # The filename is added to the title only after the actual image loads.
-  wid=$(xdotool search --onlyvisible --name '^sample\.png · Pentad Capture$' | head -n1 || true)
+  # PID is backend-independent and avoids requiring a UTF-8 title before the
+  # first event loop. The later exact clipboard comparison proves the PNG loaded.
+  wid=$(xdotool search --onlyvisible --pid "$pid" | head -n1 || true)
+  if [[ -z $wid ]]; then wid=$(xdotool search --onlyvisible --name 'Pentad Capture' | head -n1 || true); fi
   [[ -n $wid ]] && break
   sleep .25
 done
-if [[ -z $wid ]]; then cat "$work/editor.log"; echo "Installed editor did not open fixture" >&2; exit 1; fi
-xdotool windowfocus --sync "$wid"
-xdotool key --clearmodifiers ctrl+c
+if [[ -z $wid ]]; then
+  cat "$work/editor.log" "$work/wm.log"
+  xwininfo -root -tree || true
+  echo "Installed editor did not map a window" >&2; exit 1
+fi
+xdotool getwindowname "$wid" || true
+if ! timeout 5 xdotool windowactivate --sync "$wid"; then timeout 5 xdotool windowfocus --sync "$wid"; fi
 copied=
 for ((n=0; n<40; n++)); do
+  # Retry if the first input arrives before the asynchronous PNG load finishes.
+  if (( n % 5 == 0 )); then xdotool key --clearmodifiers ctrl+c; fi
   if timeout 1 xclip -selection clipboard -t image/png -o >"$work/copied.png" 2>/dev/null && [[ -s "$work/copied.png" ]]; then
     copied=yes
     break
   fi
   sleep .25
 done
-if [[ -z $copied ]]; then cat "$work/editor.log"; echo "Installed editor clipboard transfer failed" >&2; exit 1; fi
+if [[ -z $copied ]]; then
+  cat "$work/editor.log" "$work/wm.log"
+  xwininfo -root -tree || true
+  xprop -id "$wid" || true
+  echo "Installed editor clipboard transfer failed" >&2; exit 1
+fi
 python - "$work/sample.png" "$work/copied.png" <<'PY'
 from PIL import Image
 import sys

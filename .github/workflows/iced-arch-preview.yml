@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Install official Arch runtime and build dependencies
         run: |
-          pacman -Syu --noconfirm --needed git python rust pkgconf glibc gcc-libs fontconfig libxkbcommon libxkbcommon-x11 wayland libx11 libxcb libxcursor libxi libxrandr xdg-desktop-portal desktop-file-utils appstream xorg-server-xvfb xorg-xauth xdotool xclip python-pillow dbus
+          pacman -Syu --noconfirm --needed git python rust pkgconf glibc gcc-libs fontconfig libxkbcommon libxkbcommon-x11 wayland libx11 libxcb libxcursor libxi libxrandr xdg-desktop-portal desktop-file-utils appstream xorg-server-xvfb xorg-xauth xdotool xclip python-pillow dbus openbox xorg-xprop xorg-xwininfo
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -59,7 +59,7 @@ jobs:
           desktop-file-validate /usr/share/applications/com.github.maxxxbond.PentadCaptureIced.desktop
           appstreamcli validate --no-net /usr/share/metainfo/com.github.maxxxbond.PentadCaptureIced.metainfo.xml
           ! ldd /usr/bin/pentad-capture-iced | grep -F 'not found'
-          runuser -u builder -- dbus-run-session -- xvfb-run -a bash scripts/smoke_iced_install.sh
+          runuser -u builder -- dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24" bash scripts/smoke_iced_install.sh
       - name: Check clean removal
         run: |
           pacman -R --noconfirm pentad-capture-iced
@@ -78,4 +78,5 @@ jobs:
             iced-arch-build/PKGBUILD
             iced-arch-build/SHA256SUMS
             iced-arch-build/SOURCE_COMMIT
+          retention-days: 7
           if-no-files-found: error
