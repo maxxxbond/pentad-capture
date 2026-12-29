@@ -2334,3 +2334,145 @@ fn cpu_pipeline_4k() {
         "cpu_pipeline scale={scale} layered={layered} layers={layer_count} mismatch_pixel_total={mismatch_pixels} metrics=[dispatch,queue,alloc,full_paint,rgba,diff,retained_paint,dirty_pct] p50={meds:?} p95={p95:?} raw={rows:?}"
     );
 }
+
+/// The backend's real damage algorithm must produce exactly the same bytes as
+/// a fresh frame, including a two-buffer age during drawable gestures. Compare
+/// whole frames (not just center pixel and not just the exported document).
+#[cfg(not(feature = "gpu"))]
+#[test]
+fn retained_software_damage_matches_fresh_frame_at_fractional_scales() {
+    use iced_test::renderer::graphics::{Viewport, damage};
+    use iced_tiny_skia::Layer as RenderLayer;
+    struct Slot {
+        pixels: tiny_skia::Pixmap,
+        clip: tiny_skia::Mask,
+        old: Option<Vec<RenderLayer>>,
+    }
+    let theme = Theme::Dark;
+    let bg = theme.base().background_color;
+    // Large nonuniform alpha source exercises physical-size cache at every
+    // tested scale; it is generated locally rather than obtained from a desktop.
+    let (w, h) = (2400u32, 1600u32);
+    let pixels: Vec<u8> = (0..h)
+        .flat_map(|y| {
+            (0..w).flat_map(move |x| {
+                [
+                    (x % 256) as u8,
+                    (y % 256) as u8,
+                    ((x + y) % 256) as u8,
+                    if (x / 80 + y / 80) % 3 == 0 { 180 } else { 255 },
+                ]
+            })
+        })
+        .collect();
+    for scale in [1., 1.25, 1.5, 2.] {
+        for tool in [Tool::Crop, Tool::Rectangle, Tool::Line] {
+            let mut doc = Document::from_rgba(w, h, pixels.clone()).unwrap();
+            if tool != Tool::Crop {
+                assert!(doc.crop(PixelRect {
+                    x: 90,
+                    y: 70,
+                    width: 2200,
+                    height: 1440
+                }));
+                doc.add_layer(
+                    AnnotationKind::Redact,
+                    Geometry::Box(PixelRect {
+                        x: 1300,
+                        y: 800,
+                        width: 300,
+                        height: 170,
+                    }),
+                    Default::default(),
+                )
+                .unwrap();
+            }
+            let mut e = Editor::new();
+            let _ = e.update(Message::Resize(Size::new(1080., 740.)));
+            e.preview_scale = scale;
+            e.install(doc, "Synthetic alpha.png".into());
+            let _ = e.update(Message::Select(tool));
+            let mut view = Screen::new(&e);
+            let full = original_rect(e.doc.as_ref().unwrap());
+            let fit = picture(view.viewport(), full);
+            let pos = |x, y| project(fit, full, x, y);
+            let physical = Size::new(
+                (view.size.width * scale).round() as u32,
+                (view.size.height * scale).round() as u32,
+            );
+            let vp = Viewport::with_physical_size(physical, scale);
+            let bounds = Rectangle::with_size(vp.logical_size());
+            let mut buffers = [(); 2].map(|_| Slot {
+                pixels: tiny_skia::Pixmap::new(physical.width, physical.height).unwrap(),
+                clip: tiny_skia::Mask::new(physical.width, physical.height).unwrap(),
+                old: None,
+            });
+            view.point(pos(600.25, 420.25));
+            assert_eq!(view.press(), event::Status::Captured);
+            for i in 0..8 {
+                let end = if tool == Tool::Line {
+                    (1120.25 + (i * 19) as f32, 420.25)
+                } else {
+                    (1120.25 + (i * 19) as f32, 610.25 + (i * 13) as f32)
+                };
+                view.point(pos(end.0, end.1));
+                view.send(Event::Window(window::Event::RedrawRequested(
+                    iced::time::Instant::now(),
+                )));
+                view.tree.draw(
+                    &mut view.renderer,
+                    &theme,
+                    &Style {
+                        text_color: theme.base().text_color,
+                    },
+                    view.cursor,
+                );
+                let mut fresh = tiny_skia::Pixmap::new(physical.width, physical.height).unwrap();
+                let mut mask = tiny_skia::Mask::new(physical.width, physical.height).unwrap();
+                view.renderer
+                    .draw(&mut fresh.as_mut(), &mut mask, &vp, &[bounds], bg);
+                let slot = &mut buffers[i % 2];
+                let current = view.renderer.layers();
+                let dirty = slot
+                    .old
+                    .as_ref()
+                    .map(|old| {
+                        damage::group(
+                            damage::diff(old, current, |l| vec![l.bounds], RenderLayer::damage),
+                            bounds,
+                        )
+                    })
+                    .unwrap_or_else(|| vec![bounds]);
+                slot.old = Some(current.to_vec());
+                view.renderer
+                    .draw(&mut slot.pixels.as_mut(), &mut slot.clip, &vp, &dirty, bg);
+                let different = slot
+                    .pixels
+                    .data()
+                    .chunks_exact(4)
+                    .zip(fresh.data().chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert_eq!(
+                    different, 0,
+                    "retained software frame differs at {scale}×, {tool:?}, buffer age two, event {i}, damage {dirty:?}"
+                );
+                if tool != Tool::Crop && i >= 2 {
+                    // A local preview should not dirty an unchanged full crop.
+                    let area: f32 = dirty.iter().map(|r| r.area()).sum();
+                    assert!(area < bounds.area() * 0.3, "unbounded local damage: {area}");
+                }
+            }
+            assert_eq!(view.release(), event::Status::Captured);
+            let ms = std::mem::take(&mut view.messages);
+            drop(view);
+            apply(&mut e, ms);
+            let doc = e.doc.as_ref().unwrap();
+            if tool == Tool::Crop {
+                assert!(doc.crop_bounds().width < w);
+            } else {
+                assert_eq!(doc.layers().len(), 2);
+            }
+        }
+    }
+}
