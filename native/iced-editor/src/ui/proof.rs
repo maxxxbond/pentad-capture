@@ -459,11 +459,16 @@ fn write_if_requested(s: &window::Screenshot, name: &str) {
     out.finish().unwrap();
 }
 
-/// Measure the visible ink, not the widget's geometric center. Restrict samples to
-/// the inner button disc so the pill/selection background cannot fake alignment.
+/// Measure visible symbol ink in the fixed SVG slot, not the full button (which
+/// now intentionally includes a shortcut caption). The slot is inside the styled
+/// button. Intersect the slot with the known round button's interior: the last
+/// control at 320px sits at a curved dock end, and the exposed desktop pixels
+/// in its rectangular corners are not symbol ink. The slot centroid target
+/// stays fixed, and the optical tolerance is unchanged.
 fn rendered_ink_center(
     frame: &window::Screenshot,
     bounds: Rectangle,
+    button_bounds: Rectangle,
     theme: &Theme,
     role: appearance::Role,
     enabled: bool,
@@ -492,23 +497,28 @@ fn rendered_ink_center(
     let cx = f64::from(bounds.x + bounds.width / 2.);
     let cy = f64::from(bounds.y + bounds.height / 2.);
     let scale = f64::from(frame.scale_factor);
-    let radius = f64::from(bounds.width.min(bounds.height) / 2. - 1.25);
+    let half_w = f64::from(bounds.width / 2.);
+    let half_h = f64::from(bounds.height / 2.);
+    let button_radius = f64::from(button_bounds.width.min(button_bounds.height) / 2. - 1.25);
     let mut total = 0.;
     let mut mx = 0.;
     let mut my = 0.;
-    for y in ((cy - radius) * scale).floor().max(0.) as u32
-        ..((cy + radius) * scale)
+    for y in ((cy - half_h) * scale).floor().max(0.) as u32
+        ..((cy + half_h) * scale)
             .ceil()
             .min(f64::from(frame.size.height)) as u32
     {
-        for x in ((cx - radius) * scale).floor().max(0.) as u32
-            ..((cx + radius) * scale)
+        for x in ((cx - half_w) * scale).floor().max(0.) as u32
+            ..((cx + half_w) * scale)
                 .ceil()
                 .min(f64::from(frame.size.width)) as u32
         {
             let dx = (f64::from(x) + 0.5) / scale - cx;
             let dy = (f64::from(y) + 0.5) / scale - cy;
-            if dx * dx + dy * dy > radius * radius {
+            if dx.abs() >= half_w
+                || dy.abs() >= half_h
+                || dx * dx + dy * dy > button_radius * button_radius
+            {
                 continue;
             }
             let i = (4 * (y * frame.size.width + x)) as usize;
@@ -530,6 +540,64 @@ fn rendered_ink_center(
         "icon ink is missing or not distinguishable: {total}"
     );
     (mx / total, my / total)
+}
+
+fn fully_inside(inner: Rectangle, outer: Rectangle) -> bool {
+    inner.x >= outer.x - 0.02
+        && inner.y >= outer.y - 0.02
+        && inner.x + inner.width <= outer.x + outer.width + 0.02
+        && inner.y + inner.height <= outer.y + outer.height + 0.02
+}
+fn key_label(view: &mut Screen<'_>, frame: &window::Screenshot, name: &str, key: &str) {
+    let action = view.action(name);
+    let glyph = view.bounds(format!("capture-glyph-{name}"));
+    let label = view.bounds(format!("capture-shortcut-{name}"));
+    assert!(
+        fully_inside(glyph, action),
+        "{name} glyph outside hit target"
+    );
+    assert!(
+        fully_inside(label, action),
+        "{name}/{key} label outside hit target"
+    );
+    assert!(
+        glyph.intersection(&label).is_none(),
+        "{name}/{key} symbol overlaps its key label"
+    );
+    let mut op = (|candidate: selector::Candidate<'_>| match candidate {
+        selector::Candidate::Text {
+            content,
+            visible_bounds: Some(b),
+            ..
+        } if content == key && fully_inside(b, label) => Some(b),
+        _ => None,
+    })
+    .find();
+    view.tree
+        .operate(&view.renderer, &mut widget::operation::black_box(&mut op));
+    let widget::operation::Outcome::Some(Some(b)) = op.finish() else {
+        panic!("no real visible {key:?} text in {name} caption {label:?}");
+    };
+    let scale = frame.scale_factor;
+    let mut min = 255.0_f32;
+    let mut max = 0.0_f32;
+    let mut count = 0;
+    for y in ((b.y * scale).ceil() as u32)..(((b.y + b.height) * scale).floor() as u32) {
+        for x in ((b.x * scale).ceil() as u32)..(((b.x + b.width) * scale).floor() as u32) {
+            let i = (4 * (y * frame.size.width + x)) as usize;
+            let l = 0.2126 * f32::from(frame.rgba[i])
+                + 0.7152 * f32::from(frame.rgba[i + 1])
+                + 0.0722 * f32::from(frame.rgba[i + 2]);
+            min = min.min(l);
+            max = max.max(l);
+            count += 1;
+        }
+    }
+    assert!(
+        count >= 6 && max - min >= 18.,
+        "{name}/{key} text is visually missing: {count} pixels, Δluma {}",
+        max - min
+    );
 }
 
 #[test]
@@ -554,8 +622,22 @@ fn actual_rail_glyph_ink_is_optically_centered_across_themes_and_dpi() {
                         "copy" => Role::Primary,
                         _ => Role::Plain,
                     };
-                    let bounds = view.action(name);
-                    let (x, y) = rendered_ink_center(&frame, bounds, &theme, role, true);
+                    let button = view.action(name);
+                    let bounds = view.bounds(format!("capture-glyph-{name}"));
+                    assert!(
+                        fully_inside(bounds, button),
+                        "{name} shape slot outside button"
+                    );
+                    if let Some((_, _, key)) = TOOL_KEYS.iter().find(|(id, _, _)| *id == name) {
+                        key_label(&mut view, &frame, name, key);
+                    } else if let Some(key) = match name {
+                        "layers" => Some("K"),
+                        "more" => Some("M"),
+                        _ => None,
+                    } {
+                        key_label(&mut view, &frame, name, key);
+                    }
+                    let (x, y) = rendered_ink_center(&frame, bounds, button, &theme, role, true);
                     println!("{width}px {theme:?} {scale}× {name}: ({x:.3}, {y:.3})");
                     if x.abs() > 0.78 || y.abs() > 0.78 {
                         failures.push(format!(
@@ -567,8 +649,10 @@ fn actual_rail_glyph_ink_is_optically_centered_across_themes_and_dpi() {
                 e.busy = Some(super::Busy::Copying);
                 let mut view = Screen::new(&e);
                 let frame = view.frame(&theme, scale);
-                let bounds = view.action("copy");
-                let (x, y) = rendered_ink_center(&frame, bounds, &theme, Role::Working, false);
+                let bounds = view.bounds("capture-glyph-copy".into());
+                let button = view.action("copy");
+                let (x, y) =
+                    rendered_ink_center(&frame, bounds, button, &theme, Role::Working, false);
                 println!("{width}px {theme:?} {scale}× pending: ({x:.3}, {y:.3})");
                 if x.abs() > 0.78 || y.abs() > 0.78 {
                     failures.push(format!(
@@ -815,6 +899,79 @@ fn send_keyboard(e: &mut Editor, key: keyboard::Key, modifiers: keyboard::Modifi
     }
 }
 
+const TOOL_KEYS: &[(&str, Tool, &str)] = &[
+    ("select", Tool::Select, "V"),
+    ("crop", Tool::Crop, "C"),
+    ("brush", Tool::Brush, "B"),
+    ("highlight", Tool::Highlight, "H"),
+    ("line", Tool::Line, "L"),
+    ("arrow", Tool::Arrow, "A"),
+    ("rectangle", Tool::Rectangle, "R"),
+    ("ellipse", Tool::Ellipse, "O"),
+    ("text", Tool::Text, "T"),
+    ("step", Tool::Step, "N"),
+    ("redact", Tool::Redact, "X"),
+    ("blur", Tool::Blur, "P"),
+    ("spotlight", Tool::Spotlight, "F"),
+];
+
+#[test]
+fn visible_tool_letters_and_panel_shortcuts_dispatch_through_real_keyboard_events() {
+    for (w, h) in [(1080., 740.), (320., 360.)] {
+        let mut e = editor_with_sample(w, h);
+        let original = e.doc.as_ref().unwrap().original_rgba();
+        let crop = e.doc.as_ref().unwrap().crop_bounds();
+        for &(_, tool, key) in TOOL_KEYS {
+            assert_eq!(tool.shortcut(), key);
+            send_keyboard(
+                &mut e,
+                keyboard::Key::Character(key.to_ascii_lowercase().into()),
+                keyboard::Modifiers::NONE,
+            );
+            assert_eq!(e.tool, tool, "{key} did not select {tool:?} at {w}×{h}");
+            assert_eq!(e.doc.as_ref().unwrap().crop_bounds(), crop);
+            assert!(layers(&e).is_empty());
+            assert!(Arc::ptr_eq(
+                &original,
+                &e.doc.as_ref().unwrap().original_rgba()
+            ));
+        }
+        for (key, expected) in [("K", true), ("k", false)] {
+            send_keyboard(
+                &mut e,
+                keyboard::Key::Character(key.into()),
+                keyboard::Modifiers::NONE,
+            );
+            assert_eq!(e.layers_open, expected, "layers shortcut");
+        }
+        send_keyboard(
+            &mut e,
+            keyboard::Key::Character("m".into()),
+            keyboard::Modifiers::NONE,
+        );
+        assert!(e.tools_open, "M did not open More");
+        send_keyboard(
+            &mut e,
+            keyboard::Key::Character("M".into()),
+            keyboard::Modifiers::NONE,
+        );
+        assert!(!e.tools_open, "M did not close More");
+        send_keyboard(
+            &mut e,
+            keyboard::Key::Character("m".into()),
+            keyboard::Modifiers::NONE,
+        );
+        assert!(e.tools_open);
+        send_keyboard(
+            &mut e,
+            keyboard::Key::Character("X".into()),
+            keyboard::Modifiers::NONE,
+        );
+        assert_eq!(e.tool, Tool::Redact);
+        assert!(!e.tools_open, "the tool accelerator must dismiss More");
+    }
+}
+
 #[test]
 fn capture_menu_blocks_edit_shortcuts_until_dismissed() {
     let mut e = editor_with_sample(1080., 740.);
@@ -836,6 +993,19 @@ fn capture_menu_blocks_edit_shortcuts_until_dismissed() {
         ("o", keyboard::Modifiers::COMMAND),
         ("v", keyboard::Modifiers::NONE),
         ("c", keyboard::Modifiers::NONE),
+        ("b", keyboard::Modifiers::NONE),
+        ("h", keyboard::Modifiers::NONE),
+        ("l", keyboard::Modifiers::NONE),
+        ("a", keyboard::Modifiers::NONE),
+        ("r", keyboard::Modifiers::NONE),
+        ("o", keyboard::Modifiers::NONE),
+        ("t", keyboard::Modifiers::NONE),
+        ("n", keyboard::Modifiers::NONE),
+        ("x", keyboard::Modifiers::NONE),
+        ("p", keyboard::Modifiers::NONE),
+        ("f", keyboard::Modifiers::NONE),
+        ("k", keyboard::Modifiers::NONE),
+        ("m", keyboard::Modifiers::NONE),
     ] {
         send_keyboard(&mut e, keyboard::Key::Character(key.into()), modifiers);
         assert!(
@@ -848,6 +1018,7 @@ fn capture_menu_blocks_edit_shortcuts_until_dismissed() {
             "hidden edit from {key}"
         );
         assert_eq!(e.tool, Tool::Redact);
+        assert!(!e.layers_open && !e.tools_open);
         assert!(
             e.busy.is_none(),
             "{key} launched background operation through modal"
@@ -1054,13 +1225,22 @@ fn grip_relocates_dock_to_all_four_edges_without_editing_image() {
             matches!(edge, "top" | "bottom"),
             "{edge} tool orientation"
         );
+        let frame = v.frame(&Theme::Dark, 1.);
         for &name in rail_actions(&mut v) {
             let hit = v.action(name);
             assert!(dock.contains(hit.center()));
+            if let Some((_, _, key)) = TOOL_KEYS.iter().find(|(id, _, _)| *id == name) {
+                key_label(&mut v, &frame, name, key);
+            } else if let Some(key) = match name {
+                "layers" => Some("K"),
+                "more" => Some("M"),
+                _ => None,
+            } {
+                key_label(&mut v, &frame, name, key);
+            }
         }
         if edge == "right" {
-            let f = v.frame(&Theme::Dark, 1.);
-            write_if_requested(&f, "capture-iced-right-dock");
+            write_if_requested(&frame, "capture-iced-right-dock");
         }
     }
 }
@@ -1331,6 +1511,12 @@ fn compact_tool_picker_reaches_every_hidden_editor_mode_without_clipping() {
             hits.push(b);
         }
         let frame = view.frame(&Theme::Dark, 1.);
+        for &(name, _, key) in TOOL_KEYS
+            .iter()
+            .filter(|(name, _, _)| hidden.iter().any(|(id, _)| id == name))
+        {
+            key_label(&mut view, &frame, name, key);
+        }
         write_if_requested(&frame, &format!("capture-iced-tool-picker-{}", w as u32));
         drop(view);
         // A real mode choice must dismiss the picker; reopening exposes all of

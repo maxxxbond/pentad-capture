@@ -615,19 +615,33 @@ pub(super) fn tools_panel(e: &Editor, full: bool) -> Element<'_, Message> {
         } else {
             Role::Plain
         };
-        let b = button(
-            row![
-                button_symbol(i, 18, scale),
-                text(label).size(12).width(Length::Fill)
-            ]
-            .spacing(7)
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .height(32)
-        .padding([0, 6])
-        .on_press_maybe(editable.then_some(m))
-        .style(move |t, s| action_style(t, s, role, 8.));
+        let label = match i {
+            Icon::Capture => "Screenshot",
+            Icon::Step => "Step",
+            Icon::Blur => "Pixelate",
+            _ => label,
+        };
+        let glyph = container(button_symbol(i, 18, scale))
+            .center(22)
+            .id(i.glyph_id());
+        let mut line = row![glyph, text(label).size(12).width(Length::Fill)]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        if let Some(key) = i.shortcut_hint() {
+            let w = if key.len() > 1 { 32. } else { 13. };
+            line = line.push(
+                container(text(key).font(appearance::MEDIUM).size(10).style(muted))
+                    .align_right(w)
+                    .center_y(22)
+                    .id(i.shortcut_id()),
+            );
+        }
+        let b = button(line)
+            .width(Length::Fill)
+            .height(32)
+            .padding([0, 5])
+            .on_press_maybe(editable.then_some(m))
+            .style(move |t, s| action_style(t, s, role, 8.));
         cells = cells.push(container(b).id(i.id()).width(Length::Fill));
         if index % 2 == 1 || index + 1 == count {
             rows = rows.push(cells);

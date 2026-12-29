@@ -25,7 +25,7 @@ Reference: `quickshell/features/screenshot/ScreenshotToolbar.qml`,
   text/step values; selection changes reflect stored layer properties. Controls
   must not show options that do nothing. Text entry/modal state captures relevant
   keys; Escape cancels an uncommitted gesture rather than modifying the document.
-- **Dock:** existing thin, optically centered symbolic style; stable targets,
+- **Dock:** original Pentad Shell symbols and visible, verified shortcut captions; stable targets,
   disabled/selected/working status; move between edges, waterline between tool
   groups; compact overflow exposing actual actions without tiny hit areas.
 - **Advanced canvas:** zoom/pan, selection of existing unlocked visible layers,
@@ -65,7 +65,7 @@ explicitly outside the published standalone Capture RC1 scope.
 - Implemented: all 11 annotation types render exported pixels; editable layers,
   visibility, lock, name, reorder via direct row drag or arrows, delete; text and
   line cap/dash controls; whole-layer movement, endpoint and bend manipulation;
-  undo/redo; full/compact rail. Pending movement shows an outline until release,
+  undo/redo; full/compact rail with visible actual shortcuts. Pending movement shows an outline until release,
   and pixelation commits on release (no full recomposition during drag).
 - Implemented: explicit optional local QR/OCR (real synthetic helper tests), result
   copy only on request, and native Pin snapshot window (headless event-routing

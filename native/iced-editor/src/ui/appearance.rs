@@ -26,7 +26,6 @@ pub(super) struct Palette {
     pub faint: Color,
     pub matte: Color,
     pub accent: Color,
-    pub on_accent: Color,
     pub hover: Color,
     pub focus: Color,
     pub selected: Color,
@@ -46,7 +45,6 @@ pub(super) fn tokens(t: &Theme) -> Palette {
             faint: hex(0x727b6f),
             matte: hex(0x141914),
             accent: hex(0x869677),
-            on_accent: hex(0x101710),
             hover: hex(0x2d362b),
             focus: hex(0x3a4736),
             selected: hex(0x3c5037),
@@ -62,7 +60,6 @@ pub(super) fn tokens(t: &Theme) -> Palette {
             faint: mix(hex(0xf9faf7), hex(0x161a15), 0.35),
             matte: hex(0xe4e8de),
             accent: hex(0x3e4a37),
-            on_accent: hex(0xffffff),
             hover: hex(0xd7ded2),
             focus: hex(0xcedbc8),
             selected: hex(0xd4e1cd),
@@ -151,49 +148,141 @@ impl Icon {
             Self::Qr => "capture-action-qr",
         }
     }
+    pub(super) fn tool(self) -> Option<super::Tool> {
+        use super::Tool;
+        Some(match self {
+            Self::Select => Tool::Select,
+            Self::Crop => Tool::Crop,
+            Self::Redact => Tool::Redact,
+            Self::Brush => Tool::Brush,
+            Self::Highlight => Tool::Highlight,
+            Self::Line => Tool::Line,
+            Self::Arrow => Tool::Arrow,
+            Self::Rectangle => Tool::Rectangle,
+            Self::Ellipse => Tool::Ellipse,
+            Self::Text => Tool::Text,
+            Self::Step => Tool::Step,
+            Self::Blur => Tool::Blur,
+            Self::Spotlight => Tool::Spotlight,
+            _ => return None,
+        })
+    }
+    pub(super) fn letter(self) -> Option<&'static str> {
+        if let Some(t) = self.tool() {
+            return Some(t.shortcut());
+        }
+        match self {
+            Self::Layers => Some("K"),
+            Self::More => Some("M"),
+            _ => None,
+        }
+    }
+    pub(super) fn shortcut_hint(self) -> Option<&'static str> {
+        self.letter().or(match self {
+            Self::Open => Some("Ctrl+O"),
+            Self::Undo => Some("Ctrl+Z"),
+            Self::Redo => Some("Ctrl+Shift+Z"),
+            Self::Copy => Some("Ctrl+C"),
+            Self::Save => Some("Ctrl+S"),
+            Self::Delete => Some("Delete"),
+            _ => None,
+        })
+    }
+    fn suffix(self) -> &'static str {
+        self.id().strip_prefix("capture-action-").unwrap()
+    }
+    pub(super) fn glyph_id(self) -> String {
+        format!("capture-glyph-{}", self.suffix())
+    }
+    pub(super) fn shortcut_id(self) -> String {
+        format!("capture-shortcut-{}", self.suffix())
+    }
+    // Offsets are measured from the ink centroid of the exact 20-point Shell
+    // asset. Normalize to the target size; never rewrite or reshape the SVG path.
+    fn optical(self) -> (f32, f32) {
+        match self {
+            Self::Select => (-0.0393, 0.0393),
+            Self::Open => (0.0121, -0.0408),
+            Self::Capture => (-0.043, -0.043),
+            Self::Crop => (0.0023, -0.0023),
+            Self::Redact => (0.0227, -0.1502),
+            Self::Undo => (-0.0048, -0.0551),
+            Self::Redo => (0.0047, -0.0549),
+            Self::Copy => (-0.0238, 0.024),
+            Self::Save => (0.0012, -0.015),
+            Self::Brush | Self::Rename => (0.0146, -0.0146),
+            Self::Highlight => (-0.0293, -0.0191),
+            Self::Arrow => (-0.0584, 0.0584),
+            Self::Text => (0.0039, 0.0456),
+            Self::Step => (0.0016, -0.0025),
+            Self::Layers => (0., 0.0524),
+            Self::Hidden => (0.0052, -0.0064),
+            Self::Lock => (0., -0.0604),
+            Self::Unlock => (-0.0037, -0.0662),
+            Self::Delete => (0., -0.0047),
+            Self::Pin => (0., 0.0356),
+            Self::Ocr => (0.008, -0.0072),
+            Self::Qr => (0.004, 0.0078),
+            Self::Up => (0., 0.0095),
+            Self::Down => (0., -0.0095),
+            _ => (0., 0.),
+        }
+    }
+    fn rotation(self) -> iced::Radians {
+        iced::Radians(match self {
+            Self::Up => -std::f32::consts::FRAC_PI_2,
+            Self::Down => std::f32::consts::FRAC_PI_2,
+            _ => 0.,
+        })
+    }
     pub(super) fn glyph(self) -> svg::Handle {
         macro_rules! asset {
             ($file:literal) => {
                 include_bytes!(concat!("../../assets/editor/", $file, ".svg")).as_slice()
             };
         }
+        macro_rules! shell {
+            ($file:literal) => {
+                include_bytes!(concat!("../../assets/shell/", $file, "-symbolic.svg")).as_slice()
+            };
+        }
         svg::Handle::from_memory(match self {
-            Self::Select => asset!("select"),
-            Self::Close => asset!("close"),
-            Self::Open => asset!("open"),
-            Self::Capture => asset!("capture"),
-            Self::Crop => asset!("crop"),
-            Self::Redact => asset!("redact"),
-            Self::Undo => asset!("undo"),
-            Self::Redo => asset!("redo"),
-            Self::Copy => asset!("copy"),
-            Self::Save => asset!("save"),
+            Self::Select => shell!("near-me"),
+            Self::Close => shell!("close"),
+            Self::Open => shell!("folder-open"),
+            Self::Capture => shell!("screenshot-region"),
+            Self::Crop => shell!("crop"),
+            Self::Redact => shell!("format-color-fill"),
+            Self::Undo => shell!("undo"),
+            Self::Redo => shell!("redo"),
+            Self::Copy => shell!("content-copy"),
+            Self::Save => shell!("save"),
             Self::Pending => asset!("pending"),
-            Self::Brush => asset!("brush"),
-            Self::Highlight => asset!("highlight"),
-            Self::Line => asset!("line"),
-            Self::Arrow => asset!("arrow"),
-            Self::Rectangle => asset!("rectangle"),
-            Self::Ellipse => asset!("ellipse"),
-            Self::Text => asset!("text"),
-            Self::Step => asset!("step"),
-            Self::Blur => asset!("blur"),
-            Self::Spotlight => asset!("spotlight"),
-            Self::Layers => asset!("layers"),
-            Self::More => asset!("more"),
-            Self::Visible => asset!("visible"),
-            Self::Hidden => asset!("hidden"),
-            Self::Lock => asset!("lock"),
-            Self::Unlock => asset!("unlock"),
-            Self::Rename => asset!("rename"),
-            Self::Up => asset!("up"),
-            Self::Down => asset!("down"),
-            Self::Delete => asset!("delete"),
+            Self::Brush => shell!("edit"),
+            Self::Highlight => shell!("ink-highlighter"),
+            Self::Line => shell!("horizontal-rule"),
+            Self::Arrow => shell!("north-east"),
+            Self::Rectangle => shell!("rectangle"),
+            Self::Ellipse => shell!("circle"),
+            Self::Text => shell!("text-fields"),
+            Self::Step => shell!("counter-1"),
+            Self::Blur => shell!("blur-on"),
+            Self::Spotlight => shell!("flare"),
+            Self::Layers => shell!("layers"),
+            Self::More => shell!("more-horiz"),
+            Self::Visible => shell!("visibility"),
+            Self::Hidden => shell!("visibility-off"),
+            Self::Lock => shell!("lock"),
+            Self::Unlock => shell!("lock-open"),
+            Self::Rename => shell!("edit"),
+            Self::Up => shell!("chevron-right"),
+            Self::Down => shell!("chevron-right"),
+            Self::Delete => shell!("delete"),
             Self::Dash => asset!("dash"),
             Self::Caps => asset!("caps"),
-            Self::Pin => asset!("pin"),
-            Self::Ocr => asset!("ocr"),
-            Self::Qr => asset!("qr"),
+            Self::Pin => shell!("keep"),
+            Self::Ocr => shell!("ocr"),
+            Self::Qr => shell!("qr-code-2"),
         })
     }
 }
@@ -234,26 +323,45 @@ pub(super) fn action_style(
 ) -> button::Style {
     use button::Status::*;
     let p = tokens(t);
-    let layer = match state {
-        Hovered => 0.06,
-        Pressed => 0.12,
-        _ => 0.,
-    };
     let (paint, ink) = match (state, role) {
         (_, Role::Working) => (mix(p.raised, p.accent, 0.16), p.text),
         (Disabled, _) => (Color::TRANSPARENT, p.faint),
-        (_, Role::Primary) => {
-            // The dark default accent itself sits at Lc44.2 with onAccent.
-            // Raise its filled surface slightly, preserving the shared sage token.
-            let tint = if t.extended_palette().is_dark {
-                0.035
-            } else {
-                0.
+        (_, Role::Primary | Role::Selected) => {
+            let primary = matches!(role, Role::Primary);
+            let tint = match state {
+                Pressed => 0.18,
+                Hovered => {
+                    if primary {
+                        0.28
+                    } else {
+                        0.18
+                    }
+                }
+                _ => {
+                    if primary {
+                        0.20
+                    } else {
+                        0.10
+                    }
+                }
             };
-            (mix(p.accent, p.text, tint + layer), p.on_accent)
+            let base = if state == Pressed {
+                p.overlay
+            } else {
+                p.raised
+            };
+            let ink = if t.extended_palette().is_dark {
+                mix(p.accent, p.text, if primary { 0.24 } else { 0.50 })
+            } else if primary {
+                p.accent
+            } else {
+                // The selected pressed state must clear the Shell Lc 60 floor.
+                mix(p.accent, p.text, 0.04)
+            };
+            (mix(base, p.accent, tint), ink)
         }
-        (_, Role::Selected) => (mix(p.selected, p.text, layer), p.text),
-        (Hovered | Pressed, Role::Plain) => (mix(p.surface, p.text, layer), p.text),
+        (Pressed, Role::Plain) => (mix(p.overlay, p.accent, 0.18), p.text),
+        (Hovered, Role::Plain) => (p.overlay, p.text),
         (Active, Role::Plain) => (Color::TRANSPARENT, p.muted),
     };
     button::Style {
@@ -269,6 +377,8 @@ struct Symbol {
     handle: svg::Handle,
     size: f32,
     scale: f32,
+    optical: (f32, f32),
+    rotation: iced::Radians,
 }
 impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Symbol {
     fn size(&self) -> iced::Size<iced::Length> {
@@ -294,6 +404,8 @@ impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Symbol {
     ) {
         use iced::advanced::svg::{Renderer as _, Svg};
         let mut b = layout.bounds();
+        b.x += self.optical.0 * b.width;
+        b.y += self.optical.1 * b.height;
         if self.scale.is_finite() && self.scale > 0. {
             // tiny-skia truncates the physical SVG raster dimensions and origin.
             // A fractional dock position thus biases *every* glyph up/left.
@@ -311,7 +423,9 @@ impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Symbol {
         }
         if let Some(clip) = b.intersection(viewport) {
             renderer.draw_svg(
-                Svg::new(self.handle.clone()).color(style.text_color),
+                Svg::new(self.handle.clone())
+                    .color(style.text_color)
+                    .rotation(self.rotation),
                 b,
                 clip,
             );
@@ -323,6 +437,8 @@ pub(super) fn button_symbol<'a>(kind: Icon, size: u16, scale: f32) -> Element<'a
         handle: kind.glyph(),
         size: f32::from(size),
         scale,
+        optical: kind.optical(),
+        rotation: kind.rotation(),
     })
 }
 

@@ -44,6 +44,40 @@ enum Tool {
     Spotlight,
 }
 impl Tool {
+    const ALL: [Self; 13] = [
+        Self::Select,
+        Self::Crop,
+        Self::Brush,
+        Self::Highlight,
+        Self::Line,
+        Self::Arrow,
+        Self::Rectangle,
+        Self::Ellipse,
+        Self::Text,
+        Self::Step,
+        Self::Redact,
+        Self::Blur,
+        Self::Spotlight,
+    ];
+    // Canonical key labels are shared by the visible dock, picker and dispatch.
+    // Existing Pentad Shell defaults: V/C/B/H/L/A/R/O/T/X.
+    fn shortcut(self) -> &'static str {
+        match self {
+            Self::Select => "V",
+            Self::Crop => "C",
+            Self::Brush => "B",
+            Self::Highlight => "H",
+            Self::Line => "L",
+            Self::Arrow => "A",
+            Self::Rectangle => "R",
+            Self::Ellipse => "O",
+            Self::Text => "T",
+            Self::Step => "N",
+            Self::Redact => "X",
+            Self::Blur => "P",
+            Self::Spotlight => "F",
+        }
+    }
     fn kind(self) -> Option<AnnotationKind> {
         use AnnotationKind as A;
         Some(match self {
@@ -1170,17 +1204,18 @@ fn shortcuts(key: keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
                 _ => None,
             }
         }
-        Key::Character(k) if modifiers.is_empty() => match k.to_ascii_lowercase().as_str() {
-            "v" => Some(Message::Select(Tool::Select)),
-            "c" => Some(Message::Select(Tool::Crop)),
-            "r" => Some(Message::Select(Tool::Redact)),
-            "b" => Some(Message::Select(Tool::Brush)),
-            "h" => Some(Message::Select(Tool::Highlight)),
-            "l" => Some(Message::Select(Tool::Line)),
-            "a" => Some(Message::Select(Tool::Arrow)),
-            "t" => Some(Message::Select(Tool::Text)),
-            _ => None,
-        },
+        Key::Character(k) if modifiers.is_empty() => {
+            if k.eq_ignore_ascii_case("K") {
+                Some(Message::ToggleLayers)
+            } else if k.eq_ignore_ascii_case("M") {
+                Some(Message::ToggleTools)
+            } else {
+                Tool::ALL
+                    .into_iter()
+                    .find(|t| k.eq_ignore_ascii_case(t.shortcut()))
+                    .map(Message::Select)
+            }
+        }
         _ => None,
     }
 }
@@ -1299,6 +1334,34 @@ mod tests {
         assert!(
             matches!(native_drag_events(Event::Window(window::Event::Unfocused),status,id),Some(Message::NativeEvent(i,_,_)) if i==id)
         );
+    }
+    #[test]
+    fn every_visible_tool_key_dispatches_the_shell_compatible_action() {
+        use std::collections::BTreeSet;
+        let mut keys = BTreeSet::new();
+        for tool in Tool::ALL {
+            let key = tool.shortcut();
+            assert!(keys.insert(key), "duplicate visible shortcut {key}");
+            assert!(
+                matches!(shortcuts(keyboard::Key::Character(key.to_ascii_lowercase().into()),keyboard::Modifiers::empty()),Some(Message::Select(t)) if t == tool)
+            );
+        }
+        assert_eq!(Tool::Redact.shortcut(), "X");
+        assert_eq!(Tool::Rectangle.shortcut(), "R");
+        assert!(matches!(
+            shortcuts(
+                keyboard::Key::Character("k".into()),
+                keyboard::Modifiers::empty()
+            ),
+            Some(Message::ToggleLayers)
+        ));
+        assert!(matches!(
+            shortcuts(
+                keyboard::Key::Character("m".into()),
+                keyboard::Modifiers::empty()
+            ),
+            Some(Message::ToggleTools)
+        ));
     }
     #[test]
     fn stale_drag_cannot_modify_a_replacement_or_other_tool() {

@@ -58,6 +58,7 @@ struct Layout {
     hint: tooltip::Position,
     scale: f32,
     full: bool,
+    key_band: f32,
 }
 impl Layout {
     fn new(size: Size, active: iced::Rectangle, dock: Option<Dock>, scale: f32) -> Self {
@@ -69,9 +70,9 @@ impl Layout {
         };
         // Preserve the artwork: try the exterior bottom, then top. Layout density
         // depends on the selected rail's own axis, not the other screen dimension.
-        let edge = if room(Edge::Bottom) >= 62. {
+        let edge = if room(Edge::Bottom) >= 76. {
             Edge::Bottom
-        } else if room(Edge::Top) >= 62. {
+        } else if room(Edge::Top) >= 76. {
             Edge::Top
         } else {
             Edge::Bottom
@@ -79,10 +80,10 @@ impl Layout {
         let dock = dock.unwrap_or(Dock { edge, t: 0.5 });
         let hor = dock.edge.across();
         let span = if hor { size.width } else { size.height };
-        // One 28-point minimum target per action even at 320. Larger windows
-        // get 32-point targets, a wider grip and evenly spaced action zones.
+        // Metrics.controlSmall=28 and Metrics.exposedIcon=18 in Pentad Shell.
+        // Narrow screens trim padding only; the symbol and target keep their size.
         let (cell, pad, grip, gap, divide) = if span >= 420. {
-            (32., 6., 18., 2., 7.)
+            (28., 8., 14., 2., 9.)
         } else if span >= 374. {
             (28., 6., 14., 2., 5.)
         } else if span >= 340. {
@@ -94,7 +95,8 @@ impl Layout {
         let (actions, dividers) = if full { (22., 4.) } else { (10., 3.) };
         let length =
             2. * pad + actions * cell + grip + dividers * divide + (actions + dividers) * gap;
-        let thick = 2. * pad + cell;
+        let key_band = 14.;
+        let thick = 2. * pad + cell + key_band;
         let (w, h) = if hor {
             (length, thick)
         } else {
@@ -149,6 +151,7 @@ impl Layout {
             hint,
             scale,
             full,
+            key_band,
             horizontal: hor,
             cell,
             pad,
@@ -158,6 +161,26 @@ impl Layout {
         }
     }
 }
+// A separate caption band keeps the exact Shell icon disc round and the
+// 18-point artwork vertically aligned. The caption never enters the glyph slot.
+fn with_caption<'a>(
+    l: Layout,
+    art: Element<'a, Message>,
+    hint: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let band = hint.unwrap_or_else(|| {
+        if l.horizontal {
+            Space::new().height(l.key_band).into()
+        } else {
+            Space::new().width(l.key_band).into()
+        }
+    });
+    if l.horizontal {
+        column![art, band].align_x(Alignment::Center).into()
+    } else {
+        row![art, band].align_y(Alignment::Center).into()
+    }
+}
 fn chip<'a>(
     i: Icon,
     label: &'static str,
@@ -165,19 +188,56 @@ fn chip<'a>(
     msg: Option<Message>,
     l: Layout,
 ) -> Element<'a, Message> {
+    let enabled = msg.is_some();
     let art = if matches!(role, Role::Working) {
         Icon::Pending
     } else {
         i
     };
-    let icon_size = if l.cell >= 32. { 22 } else { 20 };
-    let b = button(container(button_symbol(art, icon_size, l.scale)).center(l.cell))
+    // The thin horizontal rule / three small dots have little ink. Give those
+    // two compact marks 2 extra points; the rest use the literal Shell metric.
+    let icon_size = if matches!(i, Icon::Line | Icon::More) {
+        20
+    } else {
+        18
+    };
+    let slot = container(button_symbol(art, icon_size, l.scale))
+        .center(24)
+        .id(i.glyph_id());
+    let b = button(container(slot).center(l.cell))
         .width(l.cell)
         .height(l.cell)
         .padding(0)
         .on_press_maybe(msg)
         .style(move |t, s| action_style(t, s, role, l.cell / 2.));
-    tooltip(container(b).id(i.id()), text(label).size(12), l.hint)
+    let caption = i.letter().map(|key| {
+        let (w, h) = if l.horizontal {
+            (l.cell, l.key_band)
+        } else {
+            (l.key_band, l.cell)
+        };
+        container(text(key).font(appearance::MEDIUM).size(11).style(move |t| {
+            let p = tokens(t);
+            iced::widget::text::Style {
+                color: Some(if !enabled {
+                    p.faint
+                } else if matches!(role, Role::Selected) {
+                    p.text
+                } else {
+                    p.muted
+                }),
+            }
+        }))
+        .center_x(w)
+        .center_y(h)
+        .id(i.shortcut_id())
+        .into()
+    });
+    let content = with_caption(l, b.into(), caption);
+    let hint = i
+        .shortcut_hint()
+        .map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"));
+    tooltip(container(content).id(i.id()), text(hint).size(12), l.hint)
         .delay(HINT_DELAY)
         .gap(l.pad + 6.)
         .padding(7)
@@ -196,7 +256,7 @@ fn divider(l: Layout) -> Element<'static, Message> {
     } else {
         (l.cell, l.divide)
     };
-    container(bg).center_x(w).center_y(h).into()
+    with_caption(l, container(bg).center_x(w).center_y(h).into(), None)
 }
 fn grip(l: Layout, held: bool, enabled: bool) -> Element<'static, Message> {
     let dot = || {
@@ -233,7 +293,7 @@ fn grip(l: Layout, held: bool, enabled: bool) -> Element<'static, Message> {
         .center_x(w)
         .center_y(h)
         .id("capture-dock-grip");
-    if enabled || held {
+    let art: Element<'_, Message> = if enabled || held {
         mouse_area(area)
             .on_press(Message::GrabDock)
             .on_release(Message::ReleaseDock)
@@ -245,7 +305,8 @@ fn grip(l: Layout, held: bool, enabled: bool) -> Element<'static, Message> {
             .into()
     } else {
         area.into()
-    }
+    };
+    with_caption(l, art, None)
 }
 
 fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
@@ -298,14 +359,14 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
     }
     v.push(chip(
         Icon::Select,
-        "Select / move (V)",
+        "Select / move",
         sel(Tool::Select),
         edit.then_some(Message::Select(Tool::Select)),
         l,
     ));
     v.push(chip(
         Icon::Crop,
-        "Crop (C)",
+        "Crop",
         sel(Tool::Crop),
         edit.then_some(Message::Select(Tool::Crop)),
         l,
@@ -325,7 +386,7 @@ fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {
     } else {
         v.push(chip(
             Icon::Redact,
-            "Redact (R)",
+            "Redact",
             sel(Tool::Redact),
             edit.then_some(Message::Select(Tool::Redact)),
             l,

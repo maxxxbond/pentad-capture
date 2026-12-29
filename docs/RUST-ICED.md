@@ -48,8 +48,15 @@ An explicit local file dialog uses the native platform's normal mechanism.
 These are rendered by the production iced widgets against a synthetic source image,
 not design mockups. The selection has eight resize handles and the floating dock
 can be moved to any edge. The full tool rail and compact More picker expose functional controls. The polished native
-symbols use one 24-unit optical grid and consistent, lighter 1.65-unit stroke weight, state-aware
-ink, a distinctly filled Copy action and standard Shell timing for delayed hints.
+symbols now use the actual Pentad Shell Material Symbols Rounded FILL1 source
+artwork (31 assets verified byte-for-byte, [provenance](../native/iced-editor/assets/shell/SOURCES.json)),
+18-point glyphs and 28-point targets, with subtle state-aware sage ink and the
+Shell's delay for passive hints. The three application-specific progress/dash/cap
+symbols retain their local artwork. Visible letter captions share a canonical
+shortcut mapper with actual keyboard dispatch, including all 13 tools (V/C/B/H/L/A/R/O/T/N/X/P/F),
+K for Layers and M for More. The Shell defaults R=Rectangle and X=Redact are preserved;
+Ctrl+O/Z/Shift+Z/C/S remain action shortcuts. Compact More shows the actual bindings
+next to the tool names; no caption is fabricated for an unbound action.
 The 320–1080-point layouts, enabled/disabled states and both palettes are tested.
 The contrast test applies the Shell's APCA design-token thresholds to the actual
 button backgrounds and inks. Each asymmetric glyph has individual optical offsets;
@@ -58,7 +65,7 @@ backend previously truncated a fractional dock origin, shifting icons up/left).
 The real widget proof computes the contrast-weighted ink centroid, including
 pending, at 320/380/620/1080 logical points, dark/light and 1/1.25/1.5/2×.
 The previous 11-glyph thin set had 352 samples and maximum radial offset of 0.64 logical pixels; see
-[raw optical measurements](benchmarks/iced-optical-centres.json). The expanded rail is covered by [its own 448 native ink measurements](benchmarks/iced-full-optical-centres.json), maximum radial offset 0.73 logical px. The test
+[raw optical measurements](benchmarks/iced-optical-centres.json). The earlier expanded custom rail is covered by [its own 448 native ink measurements](benchmarks/iced-full-optical-centres.json), maximum radial offset 0.73 logical px. The actual Shell glyphs and visible captions have [a separate 448 sample native proof](benchmarks/iced-shell-icons-centres.json), maximum radial optical offset 0.59 logical px using the glyph slot rather than caption pixels. Caption readability and key dispatch are checked separately. The test
 threshold allows unavoidable pixel quantization, not merely centered SVG boxes. Escape cancels an active drag and restores the
 prior dock; editor shortcuts cannot modify or export behind the capture menu.
 
@@ -214,6 +221,16 @@ Adding the full dock did not measurably slow this paired CPU-crop scenario;
 Qt remains faster at full offscreen repaint/readback. Native compositor latency
 is still not established.
 
+## Actual Shell icons and key captions performance check
+
+Five rotated same-source 4K plain crop runs, with the full-editor pre-caption
+binary as the baseline (core annotations remain unchanged). Median process-to-first
+RGBA: Qt 1148.8 ms, old full iced 135.0 ms, new Shell-icon iced 111.7 ms. Median
+pointer + full repaint/readback: 7.86 / 15.35 / 13.54 ms, respectively. Peak RSS
+189.0 / 52.4 / 53.2 MiB. [Raw samples](benchmarks/iced-gui-4k-shell-icons.json).
+This does not claim true compositor latency; icon captions did not cause a
+median full-frame regression in this paired software test.
+
 ## Validation and release gate
 
 Run tests separately, with the GUI proof harness opt-in:
@@ -224,7 +241,7 @@ cargo test --locked --no-default-features --features platform
 cargo test --locked --features proof
 ```
 
-The final local optimized run passed 56 tests (including 16 actual UI proof
+The final Shell-icon-and-key-caption optimized run passed 58 tests (including 17 actual UI proof
 groups) with zero failures and seven intentional opt-in skips. Two additionally
 executed real local QR and OCR tests passed (actual ZBar and Pentad Tools with
 Tesseract on synthetic cropped/redacted inputs). Two host integrations and three
