@@ -2476,3 +2476,206 @@ fn retained_software_damage_matches_fresh_frame_at_fractional_scales() {
         }
     }
 }
+
+#[test]
+fn cached_transient_marks_and_moving_selection_appear_at_projected_positions() {
+    let theme = Theme::Dark;
+    for scale in [1., 1.25, 1.5, 2.] {
+        let source = (2400, 1600);
+        let gray = [130, 130, 130, 255];
+        let mut e = Editor::new();
+        drop(e.update(Message::Resize(Size::new(1080., 740.))));
+        e.preview_scale = scale;
+        let mut doc = Document::from_rgba(
+            source.0,
+            source.1,
+            gray.repeat((source.0 * source.1) as usize),
+        )
+        .unwrap();
+        assert!(doc.crop(PixelRect {
+            x: 120,
+            y: 100,
+            width: 2100,
+            height: 1300
+        }));
+        let redaction = doc
+            .add_layer(
+                AnnotationKind::Redact,
+                Geometry::Box(PixelRect {
+                    x: 1600,
+                    y: 900,
+                    width: 340,
+                    height: 220,
+                }),
+                Default::default(),
+            )
+            .unwrap();
+        e.install(doc, "Synthetic.png".into());
+        e.draft_style.color = [0, 255, 255, 255];
+        e.draft_style.stroke = 18.;
+        for tool in [Tool::Rectangle, Tool::Line] {
+            drop(e.update(Message::Select(tool)));
+            let mut view = Screen::new(&e);
+            let full = original_rect(e.doc.as_ref().unwrap());
+            let fit = picture(view.viewport(), full);
+            let p = |x, y| project(fit, full, x, y);
+            let start = p(490., 410.);
+            let end = p(1200., if tool == Tool::Line { 410. } else { 730. });
+            view.point(start);
+            assert_eq!(view.press(), event::Status::Captured);
+            view.point(end);
+            let f = view.frame(&theme, scale);
+            // Actual mark is drawn before commit at the independently projected
+            // stroke center. A tight cache clip must not translate or omit it.
+            let q = p(810., 410.);
+            let ink = sample(&f, q);
+            assert!(
+                ink[0] < 10 && ink[1] > 245 && ink[2] > 245,
+                "pending {tool:?} missing/shifted at {scale}×: {ink:?}"
+            );
+            assert!(
+                near(sample(&f, p(810., 363.)), gray),
+                "stroke leaked outside intended bounds"
+            );
+            assert_eq!(e.doc.as_ref().unwrap().layers().len(), 1);
+            assert_eq!(view.release(), event::Status::Captured);
+            let (_, _, messages) = view.finish();
+            apply(&mut e, messages);
+            assert_eq!(e.doc.as_ref().unwrap().layers().len(), 2);
+            drop(e.update(Message::Undo));
+            assert_eq!(e.doc.as_ref().unwrap().layers().len(), 1);
+        }
+        drop(e.update(Message::Select(Tool::Select)));
+        let mut view = Screen::new(&e);
+        let full = original_rect(e.doc.as_ref().unwrap());
+        let fit = picture(view.viewport(), full);
+        let p = |x, y| project(fit, full, x, y);
+        view.point(p(1770., 1010.));
+        assert_eq!(view.press(), event::Status::Captured);
+        view.point(p(1370., 1010.));
+        let f = view.frame(&theme, scale);
+        // Destination preview is only a dashed outline, and the original
+        // privacy mask must remain opaque until commit. Scan a conservative
+        // band around the projected new rectangle for the actual accent ink.
+        assert!(near(sample(&f, p(1770., 1010.)), [17, 17, 17, 255]));
+        assert!(near(sample(&f, p(1370., 1010.)), gray));
+        let a = p(1200., 900.);
+        let b = p(1540., 1120.);
+        let mut ink = 0usize;
+        for yy in ((a.y - 6.) * scale).floor() as u32..((b.y + 6.) * scale).ceil() as u32 {
+            for xx in ((a.x - 6.) * scale).floor() as u32..((b.x + 6.) * scale).ceil() as u32 {
+                let idx = ((yy * f.size.width + xx) * 4) as usize;
+                let px: [u8; 4] = f.rgba[idx..idx + 4].try_into().unwrap();
+                // The dashed 1.2pt stroke is partially antialiased at 1×.
+                // A neutral gray source has no green-dominant chroma; test
+                // for the accent after blending rather than a fully covered
+                // color sample (not guaranteed at fractional coordinates).
+                if px[1] > px[0].saturating_add(5) && px[1] > px[2].saturating_add(10) {
+                    ink += 1;
+                }
+            }
+        }
+        write_if_requested(&f, &format!("cpu-transient-selection-{scale}"));
+        assert!(
+            ink >= 10,
+            "candidate outline missing/shifted at {scale}× (accent pixels {ink})"
+        );
+        assert_eq!(view.release(), event::Status::Captured);
+        let (_, _, messages) = view.finish();
+        apply(&mut e, messages);
+        assert_eq!(
+            e.doc.as_ref().unwrap().layer(redaction).unwrap().bounds(),
+            (1200., 900., 340., 220.)
+        );
+        assert_eq!(out_pixel(&e, 1370, 1010), [17, 17, 17, 255]);
+        assert_eq!(out_pixel(&e, 1770, 1010), gray);
+    }
+}
+
+#[test]
+fn cached_frame_and_raster_refresh_after_crop_resize_dpi_and_document_replacement() {
+    let gray = [150, 150, 150, 255];
+    let new_color = [90, 160, 210, 255];
+    let theme = Theme::Dark;
+    let mut e = Editor::new();
+    drop(e.update(Message::Resize(Size::new(1080., 740.))));
+    e.install(
+        Document::from_rgba(2400, 1600, gray.repeat(2400 * 1600)).unwrap(),
+        "First.png".into(),
+    );
+    let mut view = Screen::new(&e);
+    let full = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), full);
+    let p = |x, y| project(fit, full, x, y);
+    assert!(near(sample(&view.frame(&theme, 1.), p(250., 600.)), gray));
+    view.point(p(400., 300.));
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(p(1400., 950.));
+    let f = view.frame(&theme, 1.);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(sample(&f, p(250., 620.))[0] < 100);
+    assert_eq!(view.release(), event::Status::Captured);
+    let (cache, renderer, messages) = view.finish();
+    apply(&mut e, messages);
+    let mut view = Screen::reused(&e, cache, renderer);
+    let f = view.frame(&theme, 1.);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(
+        sample(&f, p(250., 620.))[0] < 100,
+        "committed dim frame not refreshed"
+    );
+    let (cache, renderer, _) = view.finish();
+    drop(e.update(Message::Resize(Size::new(920., 610.))));
+    let mut view = Screen::reused(&e, cache, renderer);
+    let fit = picture(view.viewport(), full);
+    let p = |x, y| project(fit, full, x, y);
+    let f = view.frame(&theme, 1.);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(
+        sample(&f, p(250., 620.))[0] < 100,
+        "old surface-size cache remained"
+    );
+    let (cache, renderer, _) = view.finish();
+    let win = window::Id::unique();
+    e.window = Some(win);
+    drop(e.update(Message::ScaleFactor(win, 1.5)));
+    let mut view = Screen::reused(&e, cache, renderer);
+    let f = view.frame(&theme, 1.5);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(
+        sample(&f, p(250., 620.))[0] < 100,
+        "same-size DPI change invalidated fit incorrectly"
+    );
+    let (cache, renderer, _) = view.finish();
+    // Same view size / same nominal ROI coordinates, different source aspect.
+    e.install(
+        Document::from_rgba(1600, 2400, new_color.repeat(1600 * 2400)).unwrap(),
+        "Second.png".into(),
+    );
+    let mut view = Screen::reused(&e, cache, renderer);
+    let full = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), full);
+    let p = |x, y| project(fit, full, x, y);
+    let f = view.frame(&theme, 1.5);
+    assert!(
+        near(sample(&f, p(250., 620.)), new_color),
+        "old raster or old crop mask survived document replacement"
+    );
+    view.point(p(400., 300.));
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(p(1400., 950.));
+    let f = view.frame(&theme, 1.5);
+    assert!(
+        near(sample(&f, p(900., 620.)), new_color),
+        "old crop geometry reused for replacement source"
+    );
+    assert!(
+        sample(&f, p(250., 620.))[2] < 150,
+        "replacement's active crop outside remains undimmed"
+    );
+    assert_eq!(view.release(), event::Status::Captured);
+    let (_, _, messages) = view.finish();
+    apply(&mut e, messages);
+    let crop = e.doc.as_ref().unwrap().crop_bounds();
+    assert!(crop.width < 1600 && crop.height < 2400);
+}
