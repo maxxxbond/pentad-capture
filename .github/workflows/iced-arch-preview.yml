@@ -1,0 +1,82 @@
+name: Capture iced Arch package preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/iced-editor/**'
+      - 'src/pentad_capture/assets/**'
+      - 'packaging/arch/*iced*'
+      - 'packaging/arch/*Iced*'
+      - 'share/icons/**'
+      - 'scripts/*iced*'
+      - 'tests/test_iced_packaging.py'
+      - '.github/workflows/iced-arch-preview.yml'
+  pull_request:
+    paths:
+      - 'native/iced-editor/**'
+      - 'src/pentad_capture/assets/**'
+      - 'packaging/arch/*iced*'
+      - 'packaging/arch/*Iced*'
+      - 'share/icons/**'
+      - 'scripts/*iced*'
+      - 'tests/test_iced_packaging.py'
+      - '.github/workflows/iced-arch-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iced-arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 50
+    steps:
+      - name: Install official Arch runtime and build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git python rust pkgconf glibc gcc-libs fontconfig libxkbcommon libxkbcommon-x11 wayland libx11 libxcb libxcursor libxi libxrandr xdg-desktop-portal desktop-file-utils appstream xorg-server-xvfb xorg-xauth xdotool xclip python-pillow dbus openbox xorg-xprop xorg-xwininfo
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check packaging helpers
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python -m unittest discover -s tests -p test_iced_packaging.py -v
+      - name: Prepare exact commit and lockfile, build package offline
+        run: |
+          rustc --version
+          test "$(vercmp 0.1.0alpha1 0.1.0)" -lt 0
+          python scripts/prepare_iced_arch.py --output iced-arch-build
+          useradd --create-home builder
+          chown -R builder:builder iced-arch-build
+          runuser -u builder -- bash -c 'cd iced-arch-build && makepkg --noconfirm --cleanbuild'
+      - name: Installed standalone executable, metadata and real synthetic clipboard smoke
+        run: |
+          pacman -U --noconfirm iced-arch-build/pentad-capture-iced-*.pkg.tar.zst
+          pacman -Q pentad-capture-iced
+          pacman -Qk pentad-capture-iced
+          test ! -f /usr/bin/pentad-capture
+          test ! -f /usr/share/applications/com.github.maxxxbond.PentadCapture.desktop
+          test -s /usr/share/licenses/pentad-capture-iced/crates/DECLARATIONS.tsv
+          desktop-file-validate /usr/share/applications/com.github.maxxxbond.PentadCaptureIced.desktop
+          appstreamcli validate --no-net /usr/share/metainfo/com.github.maxxxbond.PentadCaptureIced.metainfo.xml
+          ! ldd /usr/bin/pentad-capture-iced | grep -F 'not found'
+          runuser -u builder -- dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24" bash scripts/smoke_iced_install.sh
+      - name: Check clean removal
+        run: |
+          pacman -R --noconfirm pentad-capture-iced
+          test ! -e /usr/bin/pentad-capture-iced
+          test ! -e /usr/share/applications/com.github.maxxxbond.PentadCaptureIced.desktop
+      - name: Record exact artifact checksums
+        run: |
+          cd iced-arch-build
+          sha256sum pentad-capture-iced-*.pkg.tar.zst pentad-capture-iced-*.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capture-iced-arch-${{ github.sha }}
+          path: |
+            iced-arch-build/pentad-capture-iced-*.pkg.tar.zst
+            iced-arch-build/pentad-capture-iced-*.tar.gz
+            iced-arch-build/PKGBUILD
+            iced-arch-build/SHA256SUMS
+            iced-arch-build/SOURCE_COMMIT
+          retention-days: 7
+          if-no-files-found: error

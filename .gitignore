@@ -9,3 +9,5 @@ dist/
 
 /native/png-export/target/
 src/pentad_capture/engine/_png_kernel*.so
+/iced-arch-build/
+/native/iced-editor/target/
