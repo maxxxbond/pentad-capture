@@ -455,34 +455,48 @@ impl iced::advanced::Widget<Message, Theme, Renderer> for Raster<'_> {
             return;
         }
         let cache = &state.original;
-        let preview = if self.scale == 1.0 {
-            cache.texture(self.doc, self.handle, target)
+        // Scale-aware, physical-size cache. Previously every fractional/HiDPI
+        // frame re-filtered the full 4K pixmap. Keep only the current bounded
+        // texture; retain the exact source for unknown scale, magnification and
+        // oversized physical surfaces. The document's coordinate map is unchanged.
+        let preview = if self.scale.is_finite() && self.scale > 0. {
+            cache.texture(
+                self.doc,
+                self.handle,
+                Rectangle::with_size(target.size() * self.scale),
+            )
         } else {
             cache.0.borrow_mut().take();
             None
         };
         if preview.is_some() {
-            // Avoid an expensive filtered or fractional-translation raster pass on the
-            // common 1× CPU surface; align to the closest logical pixel. Gesture and
-            // crop projection remain tied to the exact original-image coordinate map.
-            target.x = target.x.round();
-            target.y = target.y.round();
-            target.width = target.width.round().max(1.);
-            target.height = target.height.round().max(1.);
+            // The tiny-skia raster origin is truncated in texture coordinates.
+            // Snap the actual draw (not the document/crop) to a physical pixel.
+            let scale = self.scale;
+            let snap = |n: f32| (n * scale).round() / scale;
+            target.x = snap(target.x);
+            target.y = snap(target.y);
+            target.width = snap(target.width).max(1. / scale);
+            target.height = snap(target.height).max(1. / scale);
         }
         let Some(clip) = target.intersection(viewport) else {
             return;
         };
-        r.with_layer(clip, |r| {
-            let prepared = preview.is_some();
-            let image = Image::new(preview.unwrap_or_else(|| self.handle.clone()));
-            let image = if prepared || tiny(orig) {
-                image.filter_method(FilterMethod::Nearest)
-            } else {
-                image
-            };
-            r.draw_image(image, target, clip)
-        });
+        let prepared = preview.is_some();
+        let image = Image::new(preview.unwrap_or_else(|| self.handle.clone()));
+        let image = if prepared || tiny(orig) {
+            image.filter_method(FilterMethod::Nearest)
+        } else {
+            image
+        };
+        if prepared && clip == target {
+            // The prepared image lies entirely within the viewport, so a separate
+            // layer/mask is redundant. Keep explicit clipping for unprepared
+            // rasters and crop-only/redacted overlays below (privacy boundaries).
+            r.draw_image(image, target, clip);
+        } else {
+            r.with_layer(clip, |r| r.draw_image(image, target, clip));
+        }
         if layers {
             if let Some(clip) = crop_screen.intersection(viewport) {
                 r.with_layer(clip, |r| {
@@ -553,6 +567,14 @@ impl Drag {
 #[derive(Default)]
 pub(super) struct Gesture {
     drag: Option<Drag>,
+    // During crop gestures tiny-skia's damage detector sees multiple overlapping
+    // old/new shade rectangles. A single conservative cache bounds them to one
+    // repaint; unchanged source-pixel bounds keep the same cached geometry.
+    motion_frame: Cache,
+    motion_rect: std::cell::Cell<Option<(u64, PixelRect)>>,
+    // Local geometry has conservative padded damage, unlike an uncached stroke
+    // whose framework damage is based on the unexpanded path bounds.
+    transient: Cache,
 }
 pub(super) struct Marks<'a> {
     pub doc: &'a Document,
@@ -1004,6 +1026,41 @@ fn transient(
         LayerGeometry::Text { .. } | LayerGeometry::Step { .. } => {}
     }
 }
+/// Conservative local damage for transient annotation geometry; includes a
+/// stroke's complete width, cap, and antialias fringe. Spotlight affects the
+/// entire crop. Clip at the active ROI, not the original source or viewport.
+fn transient_bounds(
+    fit: Fit,
+    geom: &LayerGeometry,
+    kind: AnnotationKind,
+    style: Style,
+    active: Rectangle,
+) -> Option<Rectangle> {
+    if kind == AnnotationKind::Spotlight {
+        return Some(active);
+    }
+    let region = match geom {
+        LayerGeometry::Box(rect) => fit.project(*rect)?,
+        LayerGeometry::Path(points) => {
+            let mut points = points.iter().map(|&p| fit.point(p));
+            let a = points.next()?;
+            let (mut l, mut r, mut t, mut b) = (a.x, a.x, a.y, a.y);
+            for p in points {
+                l = l.min(p.x);
+                r = r.max(p.x);
+                t = t.min(p.y);
+                b = b.max(p.y);
+            }
+            Rectangle::new(
+                Point::new(l, t),
+                Size::new((r - l).max(1.), (b - t).max(1.)),
+            )
+        }
+        LayerGeometry::Text { .. } | LayerGeometry::Step { .. } => return None,
+    };
+    let padding = (style.stroke * fit.logical_scale()).max(0.65) * 5. + 10.;
+    region.expand(padding).intersection(&active)
+}
 fn shade(f: &mut Frame, b: Size, r: Rectangle) {
     let shade = Color::from_rgba8(8, 12, 10, 0.56);
     for (x, y, w, h) in [
@@ -1195,10 +1252,22 @@ impl canvas::Program<Message> for Marks<'_> {
         let active = drag
             .and_then(|d| frame_geometry(fit, d, crop, self.tool))
             .unwrap_or(crop);
-        // Static annotations are composited by RasterState, never by a second
-        // geometry pass. Keep the existing cache field for the editor contract.
-        let _ = &self.cache;
-        let mut frame = Frame::new(r, b.size());
+        // Static committed pixels are composed by RasterState. Keep the static
+        // crop mask/frame in an independent cache as well, so moving a small
+        // annotation does not mark its entire dimmed surroundings dirty.
+        if active != crop {
+            if s.motion_rect.replace(Some((self.epoch, active))) != Some((self.epoch, active)) {
+                s.motion_frame.clear();
+            }
+            return vec![s.motion_frame.draw(r, b.size(), |frame| {
+                if let Some(z) = fit.project(active) {
+                    shade(frame, b.size(), z);
+                    outline(frame, z, true);
+                }
+            })];
+        }
+        let mut frames = Vec::with_capacity(3);
+        s.transient.clear();
         if let Some(z) = fit.project(crop) {
             if let Some(d) = drag
                 && matches!(d.mode, Mode::Draw)
@@ -1207,35 +1276,51 @@ impl canvas::Program<Message> for Marks<'_> {
                     self.tool.kind(),
                     annotation_geometry(fit, d, crop, self.tool),
                 ) {
-                    frame.with_clip(z, |f| transient(f, fit, &geom, kind, self.style, z));
-                }
-            }
-        }
-        if let Some(z) = fit.project(active) {
-            shade(&mut frame, b.size(), z);
-            outline(&mut frame, z, true);
-        }
-        if let Some(d) = drag {
-            if let Mode::Move(id) | Mode::PathPoint(id, _, _) = d.mode {
-                if let Some(layer) = self.doc.layer(id) {
-                    if let Some(g) = layer_geometry(fit, d, layer) {
-                        // The old committed layer stays visible until release. A
-                        // live destination outline is shown while dragging; do not
-                        // temporarily reveal pixels under a solid privacy mask.
-                        let mut candidate = (*layer).clone();
-                        candidate.geometry = g;
-                        selected_layer_outline(&mut frame, fit, &candidate, tokens(theme).accent);
-                        return vec![frame.into_geometry()];
+                    if let Some(dirty) = transient_bounds(fit, &geom, kind, self.style, z) {
+                        frames.push(s.transient.draw_with_bounds(r, dirty, |f| {
+                            transient(f, fit, &geom, kind, self.style, z)
+                        }));
                     }
                 }
             }
         }
-        if self.tool == Tool::Select && !drag.is_some_and(|d| matches!(d.mode, Mode::Frame(_))) {
-            if let Some(layer) = self.selected_layer.and_then(|id| self.doc.layer(id)) {
-                selected_layer_outline(&mut frame, fit, layer, tokens(theme).accent);
+        frames.push(self.cache.draw(r, b.size(), |frame| {
+            if let Some(z) = fit.project(crop) {
+                shade(frame, b.size(), z);
+                outline(frame, z, true);
+            }
+        }));
+        let candidate = drag.and_then(|d| {
+            let (Mode::Move(id) | Mode::PathPoint(id, _, _)) = d.mode else {
+                return None;
+            };
+            let layer = self.doc.layer(id)?;
+            let mut candidate = layer.clone();
+            candidate.geometry = layer_geometry(fit, d, layer)?;
+            Some(candidate)
+        });
+        let selected = if self.tool == Tool::Select
+            && !drag.is_some_and(|d| matches!(d.mode, Mode::Frame(_)))
+        {
+            self.selected_layer.and_then(|id| self.doc.layer(id))
+        } else {
+            None
+        };
+        if let Some(layer) = candidate.as_ref().or(selected) {
+            // Old committed pixels, including redaction, stay visible until
+            // release. Only an outline/handles at the proposed position move.
+            let (x, y, w, h) = layer.bounds();
+            let a = fit.point((x, y));
+            let c = fit.point((x + w, y + h));
+            let dirty =
+                Rectangle::new(a, Size::new((c.x - a.x).max(1.), (c.y - a.y).max(1.))).expand(9.);
+            if let Some(dirty) = dirty.intersection(&Rectangle::with_size(b.size())) {
+                frames.push(s.transient.draw_with_bounds(r, dirty, |f| {
+                    selected_layer_outline(f, fit, layer, tokens(theme).accent)
+                }));
             }
         }
-        vec![frame.into_geometry()]
+        frames
     }
     fn mouse_interaction(
         &self,

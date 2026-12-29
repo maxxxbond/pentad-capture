@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Paired fresh-process GUI benchmark: current Qt RC1 vs Rust/iced test harness.
 
-Both render the *actual* editor offscreen on the same opaque synthetic 4K PNG.
+Both render the *actual* editor offscreen on the same opaque synthetic PNG (4K or 1080p).
 This is process-to-first-offscreen-RGBA, not desktop startup/drag-to-photon.
 Run at rest, optionally pinned to one logical CPU. No display or clipboard.
 """
@@ -69,7 +69,10 @@ def iced_result(lines):
     def extract(key):
         return float(re.search(fr'{key}=([0-9.]+)',line).group(1))
     mem=re.search(r'process_peak_kib=Some\((\d+)\)',line)
-    return dict(first_frame_ms=extract('first_rgba_ms'),
+    dims = re.search(r'scene=(\d+)x(\d+)', line)
+    if not dims:
+        raise RuntimeError('Missing proof source dimensions')
+    return dict(input_size=list(map(int,dims.groups())),first_frame_ms=extract('first_rgba_ms'),
                 dispatch=dict(median_ms=extract('dispatch_p50_ms'),p95_ms=extract('dispatch_p95_ms')),
                 dispatch_repaint=dict(median_ms=extract('move_to_rgba_p50_ms'),p95_ms=extract('move_to_rgba_p95_ms')),
                 process_peak_rss_kib=int(mem.group(1)) if mem else None)
@@ -87,6 +90,11 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.runs<1: p.error('--runs must be positive')
+    with a.input.open('rb') as f:
+        header=f.read(24)
+    if header[:8] != b'\x89PNG\r\n\x1a\n': p.error('PNG input required')
+    source_dims=[int.from_bytes(header[16:20],'big'),int.from_bytes(header[20:24],'big')]
+    if source_dims not in ([3840,2160],[1920,1080]): p.error('Use a 4K or 1080p fixture')
     if a.cpu is not None:
         os.sched_setaffinity(0,{a.cpu})
     env=os.environ.copy()
@@ -109,6 +117,8 @@ def main():
             if name=='qt' and not row['native_png']:
                 raise RuntimeError('Reference RC1 native encoder unavailable')
             row['process_to_first_frame_ms']=ready
+            if row['input_size'] != source_dims:
+                raise RuntimeError(f'{name} proof source size mismatch')
             raw[name].append(row)
             print(name, i+1, row, flush=True)
     summary={name:{'first_frame_ms':statistics.median(r['first_frame_ms'] for r in rows),
@@ -118,7 +128,7 @@ def main():
               'drag_to_rgba_p95_ms':statistics.median(r['dispatch_repaint']['p95_ms'] for r in rows),
               'peak_rss_kib':statistics.median(r['process_peak_rss_kib'] for r in rows)}
              for name,rows in raw.items()}
-    output={'mode':'headless_no_compositor','viewport':[1080,740],'source':[3840,2160],
+    output={'mode':'headless_no_compositor','viewport':[1080,740],'source':source_dims,
             'scale':1,'moves':30,'cpu_affinity':sorted(os.sched_getaffinity(0)),
             'source_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest(),
             'platform':platform.platform(),

@@ -1,0 +1,500 @@
+{
+  "protocol": "same synthetic 4K source, 1080x740 logical view; crop drag or rectangle drag over 11 committed layers; 30 moves per fresh process; retained single-buffer damage emulation, interleaved full paint for pixel equality; no compositor or presentation",
+  "metrics": [
+    "dispatch",
+    "queue",
+    "alloc",
+    "full_paint",
+    "rgba",
+    "diff",
+    "retained_paint",
+    "dirty_pct"
+  ],
+  "units": "milliseconds except dirty_pct (sum of damage areas divided by full logical viewport area; can exceed 100% due overlapping damage)",
+  "summary_definition": "median of per-process medians and median of per-process nearest-rank p95 values",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "cpu_affinity": [
+    8
+  ],
+  "input_sha256": "0b8e4e0f0726456a69a461578fd6b0fd275072a7e0b22a274db10325b1c71079",
+  "executable_sha256": {
+    "old": "0b65c189eda49844f78543e0ed2aa49d5d1e2a89ba86ddd331bb7dbc2074ede8",
+    "new": "51d4dcb34b88e91f1e4fb4b2b45cec166e131123d44e94cad3856aef09af9101"
+  },
+  "fresh_processes_per_condition": 3,
+  "scenarios": {
+    "1x-crop": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.061626,
+            "queue": 0.086643,
+            "alloc": 1.216698,
+            "full_paint": 8.4539,
+            "rgba": 1.864773,
+            "diff": 0.19135200000000002,
+            "retained_paint": 47.3440775,
+            "dirty_pct": 102.13143905624375
+          },
+          "p95": {
+            "dispatch": 0.329656,
+            "queue": 0.23079,
+            "alloc": 3.8700140000000003,
+            "full_paint": 21.193635999999998,
+            "rgba": 5.899685,
+            "diff": 0.6284959999999999,
+            "retained_paint": 68.448381,
+            "dirty_pct": 104.86670361768019
+          },
+          "mismatch_pixel_total": [
+            56080,
+            56080,
+            56080
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.0572245,
+            "queue": 0.0812695,
+            "alloc": 1.1200055,
+            "full_paint": 8.0657975,
+            "rgba": 1.8585045,
+            "diff": 0.1635905,
+            "retained_paint": 8.2629935,
+            "dirty_pct": 100.0
+          },
+          "p95": {
+            "dispatch": 0.126076,
+            "queue": 0.17608000000000001,
+            "alloc": 2.545021,
+            "full_paint": 12.086274,
+            "rgba": 3.3799609999999998,
+            "diff": 0.279512,
+            "retained_paint": 11.222660000000001,
+            "dirty_pct": 100.0
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-1x-crop.json"
+    },
+    "1x-layered": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.0660375,
+            "queue": 0.09457950000000001,
+            "alloc": 1.2248554999999999,
+            "full_paint": 11.5586805,
+            "rgba": 1.9594624999999999,
+            "diff": 0.377131,
+            "retained_paint": 49.6179585,
+            "dirty_pct": 102.12611048548548
+          },
+          "p95": {
+            "dispatch": 0.329225,
+            "queue": 0.41739499999999996,
+            "alloc": 3.281777,
+            "full_paint": 22.246478,
+            "rgba": 5.314122,
+            "diff": 2.373889,
+            "retained_paint": 65.76756999999999,
+            "dirty_pct": 102.12611048548548
+          },
+          "mismatch_pixel_total": [
+            97740,
+            97740,
+            97740
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.062472,
+            "queue": 0.062783,
+            "alloc": 1.3158045,
+            "full_paint": 13.2853505,
+            "rgba": 2.2386795,
+            "diff": 0.31526499999999996,
+            "retained_paint": 9.7021445,
+            "dirty_pct": 2.1493778935185186
+          },
+          "p95": {
+            "dispatch": 0.166876,
+            "queue": 0.170251,
+            "alloc": 2.540054,
+            "full_paint": 16.496974,
+            "rgba": 3.7944620000000002,
+            "diff": 0.954457,
+            "retained_paint": 12.9728,
+            "dirty_pct": 2.4209800620933435
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-1x-layered.json"
+    },
+    "1.25x-crop": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.06441,
+            "queue": 0.0893015,
+            "alloc": 2.252605,
+            "full_paint": 26.781719,
+            "rgba": 3.638763,
+            "diff": 2.2091005,
+            "retained_paint": 188.027158,
+            "dirty_pct": 102.13143905624375
+          },
+          "p95": {
+            "dispatch": 0.164232,
+            "queue": 0.228958,
+            "alloc": 4.5879509999999994,
+            "full_paint": 35.418046000000004,
+            "rgba": 7.283766,
+            "diff": 4.589945,
+            "retained_paint": 272.934748,
+            "dirty_pct": 104.86670361768019
+          },
+          "mismatch_pixel_total": [
+            53633,
+            53633,
+            53633
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.0583815,
+            "queue": 0.084665,
+            "alloc": 2.1175010000000003,
+            "full_paint": 14.1350835,
+            "rgba": 3.4018135000000003,
+            "diff": 0.2486215,
+            "retained_paint": 14.935497999999999,
+            "dirty_pct": 100.0
+          },
+          "p95": {
+            "dispatch": 0.21004899999999999,
+            "queue": 0.211502,
+            "alloc": 3.325091,
+            "full_paint": 18.037677,
+            "rgba": 5.199573,
+            "diff": 0.900808,
+            "retained_paint": 18.691049,
+            "dirty_pct": 100.0
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-1.25x-crop.json"
+    },
+    "1.25x-layered": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.067194,
+            "queue": 0.0940985,
+            "alloc": 1.9439655,
+            "full_paint": 28.647031,
+            "rgba": 3.1168335000000003,
+            "diff": 2.3455820000000003,
+            "retained_paint": 136.69655799999998,
+            "dirty_pct": 102.12611048548548
+          },
+          "p95": {
+            "dispatch": 0.316006,
+            "queue": 0.301264,
+            "alloc": 4.077739,
+            "full_paint": 35.548302,
+            "rgba": 5.265691,
+            "diff": 15.939773,
+            "retained_paint": 189.585266,
+            "dirty_pct": 102.12611048548548
+          },
+          "mismatch_pixel_total": [
+            165000,
+            165000,
+            165000
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.061921000000000004,
+            "queue": 0.0622215,
+            "alloc": 2.1828025,
+            "full_paint": 22.793129,
+            "rgba": 3.730423,
+            "diff": 0.498915,
+            "retained_paint": 16.595885000000003,
+            "dirty_pct": 2.1493778935185186
+          },
+          "p95": {
+            "dispatch": 0.24967799999999998,
+            "queue": 0.29314199999999996,
+            "alloc": 3.17538,
+            "full_paint": 30.006546,
+            "rgba": 6.204745,
+            "diff": 1.366304,
+            "retained_paint": 23.771617,
+            "dirty_pct": 2.4209800620933435
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-1.25x-layered.json"
+    },
+    "1.5x-crop": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.065917,
+            "queue": 0.094144,
+            "alloc": 2.84276,
+            "full_paint": 33.9329645,
+            "rgba": 4.7157504999999995,
+            "diff": 2.110701,
+            "retained_paint": 240.70318400000002,
+            "dirty_pct": 102.13143905624375
+          },
+          "p95": {
+            "dispatch": 0.1832,
+            "queue": 0.297048,
+            "alloc": 4.597376000000001,
+            "full_paint": 48.514506,
+            "rgba": 7.83704,
+            "diff": 16.995047999999997,
+            "retained_paint": 358.66373600000003,
+            "dirty_pct": 104.86670361768019
+          },
+          "mismatch_pixel_total": [
+            60193,
+            60193,
+            60193
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.061605499999999994,
+            "queue": 0.09901099999999999,
+            "alloc": 2.946918,
+            "full_paint": 19.556137,
+            "rgba": 4.664995,
+            "diff": 0.360977,
+            "retained_paint": 19.171019,
+            "dirty_pct": 100.0
+          },
+          "p95": {
+            "dispatch": 0.149751,
+            "queue": 0.289507,
+            "alloc": 4.754558,
+            "full_paint": 27.624197,
+            "rgba": 6.637585,
+            "diff": 2.393077,
+            "retained_paint": 25.486292000000002,
+            "dirty_pct": 100.0
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-1.5x-crop.json"
+    },
+    "1.5x-layered": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.0675945,
+            "queue": 0.097889,
+            "alloc": 2.8278585,
+            "full_paint": 39.683240500000004,
+            "rgba": 4.5256384999999995,
+            "diff": 2.389252,
+            "retained_paint": 194.017632,
+            "dirty_pct": 102.12611048548548
+          },
+          "p95": {
+            "dispatch": 0.229719,
+            "queue": 0.23064,
+            "alloc": 7.23272,
+            "full_paint": 49.985475,
+            "rgba": 10.057566,
+            "diff": 4.305357,
+            "retained_paint": 257.06007400000004,
+            "dirty_pct": 102.12611048548548
+          },
+          "mismatch_pixel_total": [
+            115140,
+            115140,
+            115140
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.061971,
+            "queue": 0.06220149999999999,
+            "alloc": 2.9611255,
+            "full_paint": 30.512016499999998,
+            "rgba": 4.8490625000000005,
+            "diff": 0.7170165,
+            "retained_paint": 23.208284,
+            "dirty_pct": 2.1493778935185186
+          },
+          "p95": {
+            "dispatch": 0.220185,
+            "queue": 0.202008,
+            "alloc": 4.695742999999999,
+            "full_paint": 37.330934000000006,
+            "rgba": 8.69681,
+            "diff": 2.2627849999999996,
+            "retained_paint": 30.598048,
+            "dirty_pct": 2.4209800620933435
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-1.5x-layered.json"
+    },
+    "2x-crop": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.0770835,
+            "queue": 0.1037325,
+            "alloc": 5.4550725,
+            "full_paint": 62.219639,
+            "rgba": 8.8515335,
+            "diff": 1.9629990000000002,
+            "retained_paint": 433.969102,
+            "dirty_pct": 102.13143905624375
+          },
+          "p95": {
+            "dispatch": 0.229378,
+            "queue": 0.300113,
+            "alloc": 10.579875000000001,
+            "full_paint": 94.231385,
+            "rgba": 15.235593,
+            "diff": 9.229545,
+            "retained_paint": 534.627419,
+            "dirty_pct": 104.86670361768019
+          },
+          "mismatch_pixel_total": [
+            152456,
+            152456,
+            152456
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.0724665,
+            "queue": 0.1113495,
+            "alloc": 5.305405500000001,
+            "full_paint": 38.7098345,
+            "rgba": 9.512044499999998,
+            "diff": 0.666042,
+            "retained_paint": 39.122828500000004,
+            "dirty_pct": 100.0
+          },
+          "p95": {
+            "dispatch": 0.11661200000000001,
+            "queue": 0.161829,
+            "alloc": 6.542948,
+            "full_paint": 41.17485,
+            "rgba": 13.94496,
+            "diff": 0.824035,
+            "retained_paint": 52.958923999999996,
+            "dirty_pct": 100.0
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-2x-crop.json"
+    },
+    "2x-layered": {
+      "summary": {
+        "old": {
+          "p50": {
+            "dispatch": 0.0742545,
+            "queue": 0.1216695,
+            "alloc": 5.406639,
+            "full_paint": 78.384627,
+            "rgba": 9.647354499999999,
+            "diff": 2.727075,
+            "retained_paint": 347.802964,
+            "dirty_pct": 102.12611048548548
+          },
+          "p95": {
+            "dispatch": 0.117213,
+            "queue": 0.282066,
+            "alloc": 11.996905,
+            "full_paint": 145.773862,
+            "rgba": 21.394897999999998,
+            "diff": 15.473058,
+            "retained_paint": 641.0905730000001,
+            "dirty_pct": 102.12611048548548
+          },
+          "mismatch_pixel_total": [
+            219330,
+            219330,
+            219330
+          ]
+        },
+        "new": {
+          "p50": {
+            "dispatch": 0.0733885,
+            "queue": 0.0768785,
+            "alloc": 5.5841215,
+            "full_paint": 51.303651,
+            "rgba": 10.004598,
+            "diff": 1.2433779999999999,
+            "retained_paint": 37.0919765,
+            "dirty_pct": 2.1493778935185186
+          },
+          "p95": {
+            "dispatch": 0.329956,
+            "queue": 0.24855599999999997,
+            "alloc": 7.203831,
+            "full_paint": 60.019778,
+            "rgba": 11.05115,
+            "diff": 2.300832,
+            "retained_paint": 51.798204,
+            "dirty_pct": 2.4209800620933435
+          },
+          "mismatch_pixel_total": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "raw_file": "cpu-pipeline-2x-layered.json"
+    }
+  }
+}

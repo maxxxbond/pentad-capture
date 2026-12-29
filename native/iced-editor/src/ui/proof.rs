@@ -108,6 +108,9 @@ struct Screen<'a> {
 }
 impl<'a> Screen<'a> {
     fn new(e: &'a Editor) -> Self {
+        Self::with_backend(e, "tiny-skia")
+    }
+    fn with_backend(e: &'a Editor, backend: &str) -> Self {
         iced_test::renderer::graphics::text::font_system()
             .write()
             .unwrap()
@@ -115,9 +118,10 @@ impl<'a> Screen<'a> {
         let mut renderer = block_on(<Renderer as Headless>::new(
             appearance::FAMILY,
             Pixels(16.),
-            Some("tiny-skia"),
+            Some(backend),
         ))
-        .expect("software renderer");
+        .unwrap_or_else(|| panic!("requested {backend} renderer unavailable"));
+        assert_eq!(renderer.name(), backend, "backend selection fell back");
         let tree = UserInterface::build(e.view(), e.size, Default::default(), &mut renderer);
         Self {
             tree,
@@ -2049,7 +2053,7 @@ fn image_actions_require_capabilities_and_explicit_service_dispatch() {
 }
 
 #[test]
-#[ignore = "opt-in: PENTAD_CAPTURE_BENCH_SCENE must point to the documented synthetic 4K scene"]
+#[ignore = "opt-in: PENTAD_CAPTURE_BENCH_SCENE must point to a documented synthetic 4K or 1080p scene"]
 fn headless_4k_trace() {
     let path = PathBuf::from(
         std::env::var_os("PENTAD_CAPTURE_BENCH_SCENE").expect("path to the synthetic desktop.png"),
@@ -2058,7 +2062,10 @@ fn headless_4k_trace() {
     let mut e = Editor::new();
     let _ = e.update(Message::Resize(Size::new(1080., 740.)));
     let doc = Document::open_png(&path).unwrap();
-    assert_eq!(doc.original_size(), (3840, 2160));
+    let (sw, sh) = doc.original_size();
+    assert!(matches!((sw, sh), (3840, 2160) | (1920, 1080)));
+    let xscale = sw as f32 / 3840.;
+    let yscale = sh as f32 / 2160.;
     e.install(doc, "Synthetic.png".into());
     let mut view = Screen::new(&e);
     let theme = Theme::Dark;
@@ -2075,7 +2082,7 @@ fn headless_4k_trace() {
     let c = original_rect(e.doc.as_ref().unwrap());
     let fit = picture(view.viewport(), c);
     black_box(view.frame(&theme, 1.)); // warm the displayed picture
-    view.point(project(fit, c, 600.25, 420.25));
+    view.point(project(fit, c, 600.25 * xscale, 420.25 * yscale));
     assert_eq!(view.press(), event::Status::Captured);
     // Both clients start timing with an already-active and rendered drag. Qt's
     // offscreen reference warms a frame immediately after its mouse press too.
@@ -2086,8 +2093,8 @@ fn headless_4k_trace() {
         let location = project(
             fit,
             c,
-            2200.25 + (i % 5) as f32 * 24.,
-            1320.25 + (i % 7) as f32 * 14.,
+            (2200.25 + (i % 5) as f32 * 24.) * xscale,
+            (1320.25 + (i % 7) as f32 * 14.) * yscale,
         );
         let t = Instant::now();
         assert_eq!(view.point(location), event::Status::Captured);
@@ -2107,12 +2114,12 @@ fn headless_4k_trace() {
     let ms = std::mem::take(&mut view.messages);
     drop(view);
     apply(&mut e, ms);
-    assert!(e.doc.as_ref().unwrap().crop_bounds().width < 3840);
+    assert!(e.doc.as_ref().unwrap().crop_bounds().width < sw);
     dispatch.sort_by(f64::total_cmp);
     completed.sort_by(f64::total_cmp);
     // p50 = midpoint of the two central samples; p95 = nearest rank 29 of 30.
     println!(
-        "iced4k mode={} viewport=1080x740@1 scene=3840x2160 moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={:.4} dispatch_p95_ms={:.4} move_to_rgba_p50_ms={:.3} move_to_rgba_p95_ms={:.3} process_peak_kib={peak:?}",
+        "iced4k mode={} viewport=1080x740@1 scene={sw}x{sh} moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={:.4} dispatch_p95_ms={:.4} move_to_rgba_p50_ms={:.3} move_to_rgba_p95_ms={:.3} process_peak_kib={peak:?}",
         if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -2123,4 +2130,766 @@ fn headless_4k_trace() {
         (completed[14] + completed[15]) / 2.,
         completed[28]
     );
+}
+
+/// Opt-in CPU pipeline qualification using the same actual widget tree as the
+/// historical trace. The native tiny-skia compositor maintains a reusable buffer
+/// and computes damage; this reproduces the algorithm without a display server.
+/// Compare the offscreen full-frame path separately from a retained buffer. No
+/// benchmark-only changes are made to the production renderer.
+#[cfg(not(feature = "gpu"))]
+#[test]
+#[ignore = "opt-in: CPU pipeline stage profiler, synthetic 4K"]
+fn cpu_pipeline_4k() {
+    use crate::annotation::Style as LayerStyle;
+    use iced_test::renderer::graphics::{Viewport, damage};
+    fn us(t: Instant) -> f64 {
+        t.elapsed().as_secs_f64() * 1000.
+    }
+    let path = PathBuf::from(std::env::var_os("PENTAD_CAPTURE_BENCH_SCENE").unwrap());
+    let scale: f32 = std::env::var("PENTAD_CAPTURE_CPU_SCALE")
+        .unwrap_or("1".into())
+        .parse()
+        .unwrap();
+    assert!([1., 1.25, 1.5, 2.].contains(&scale));
+    let layered = std::env::var_os("PENTAD_CAPTURE_CPU_LAYERED").is_some();
+    let mut e = Editor::new();
+    let _ = e.update(Message::Resize(Size::new(1080., 740.)));
+    e.preview_scale = scale;
+    let mut doc = Document::open_png(&path).unwrap();
+    assert_eq!(doc.original_size(), (3840, 2160));
+    if layered {
+        let crop = PixelRect {
+            x: 96,
+            y: 54,
+            width: 3648,
+            height: 2052,
+        };
+        assert!(doc.crop(crop));
+        let sty = LayerStyle {
+            stroke: 12.,
+            font_size: 56.,
+            block: 18,
+            ..Default::default()
+        };
+        let bx = |x, y, width, height| {
+            Geometry::Box(PixelRect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        for (k, g) in [
+            (
+                AnnotationKind::Brush,
+                Geometry::Path(vec![(260., 250.), (420., 360.), (670., 260.), (730., 360.)]),
+            ),
+            (AnnotationKind::Highlight, bx(1050, 250, 460, 100)),
+            (
+                AnnotationKind::Line,
+                Geometry::Path(vec![(300., 600.), (650., 750.), (920., 680.)]),
+            ),
+            (
+                AnnotationKind::Arrow,
+                Geometry::Path(vec![(1300., 600.), (1650., 825.)]),
+            ),
+            (AnnotationKind::Rectangle, bx(1900, 400, 560, 400)),
+            (AnnotationKind::Ellipse, bx(2700, 420, 460, 330)),
+            (
+                AnnotationKind::Text,
+                Geometry::Text {
+                    position: (360., 1020.),
+                    value: "Pentad Capture • 4K".into(),
+                },
+            ),
+            (
+                AnnotationKind::Step,
+                Geometry::Step {
+                    position: (1100., 1080.),
+                    number: 1,
+                },
+            ),
+            (AnnotationKind::Blur, bx(1500, 1000, 500, 380)),
+            (AnnotationKind::Spotlight, bx(2100, 950, 850, 500)),
+            (AnnotationKind::Redact, bx(2000, 1540, 400, 170)),
+        ] {
+            doc.add_layer(k, g, sty).unwrap();
+        }
+    }
+    e.install(doc, "Synthetic.png".into());
+    let theme = Theme::Dark;
+    let bg = theme.base().background_color;
+    let mut view = Screen::new(&e);
+    black_box(view.frame(&theme, scale));
+    view.click(if layered { "rectangle" } else { "crop" });
+    let (cache, renderer, messages) = view.finish();
+    apply(&mut e, messages);
+    let mut view = Screen::reused(&e, cache, renderer);
+    let c = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), c);
+    black_box(view.frame(&theme, scale));
+    let (start, end) = if layered {
+        ((1620.25, 340.25), (2080.25, 510.25))
+    } else {
+        ((600.25, 420.25), (2200.25, 1320.25))
+    };
+    view.point(project(fit, c, start.0, start.1));
+    assert_eq!(view.press(), event::Status::Captured);
+    black_box(view.frame(&theme, scale));
+    let physical = Size::new(
+        (view.size.width * scale).round() as u32,
+        (view.size.height * scale).round() as u32,
+    );
+    let vp = Viewport::with_physical_size(physical, scale);
+    let bounds = Rectangle::with_size(vp.logical_size());
+    let full = [bounds];
+    let mut retained = tiny_skia::Pixmap::new(physical.width, physical.height).unwrap();
+    let mut retained_mask = tiny_skia::Mask::new(physical.width, physical.height).unwrap();
+    view.renderer
+        .draw(&mut retained.as_mut(), &mut retained_mask, &vp, &full, bg);
+    let mut previous = view.renderer.layers().to_vec();
+    let layer_count = previous.len();
+    let n = 30;
+    let mut rows: Vec<[f64; 8]> = Vec::new();
+    let mut mismatch_pixels = 0usize;
+    for i in 0..n {
+        let t = Instant::now();
+        view.point(project(
+            fit,
+            c,
+            end.0 + (i % 5) as f32 * 24.,
+            end.1 + (i % 7) as f32 * 14.,
+        ));
+        let dispatch = us(t);
+        let t = Instant::now();
+        view.send(Event::Window(window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )));
+        view.tree.draw(
+            &mut view.renderer,
+            &theme,
+            &Style {
+                text_color: theme.base().text_color,
+            },
+            view.cursor,
+        );
+        let queue = us(t);
+        let t = Instant::now();
+        let mut fresh = tiny_skia::Pixmap::new(physical.width, physical.height).unwrap();
+        let mut mask = tiny_skia::Mask::new(physical.width, physical.height).unwrap();
+        let allocate = us(t);
+        let t = Instant::now();
+        view.renderer
+            .draw(&mut fresh.as_mut(), &mut mask, &vp, &full, bg);
+        let paint = us(t);
+        // Mirror the headless renderer's RGBA channel conversion. Keep its input
+        // and output separate, as in screenshot(), never inside the retained path.
+        let t = Instant::now();
+        let mut rgba = Vec::with_capacity(fresh.data().len());
+        for p in fresh.data().chunks_exact(4) {
+            rgba.extend([p[2], p[1], p[0], p[3]]);
+        }
+        black_box(rgba);
+        let readback = us(t);
+        let t = Instant::now();
+        let current = view.renderer.layers();
+        let dirty = damage::group(
+            damage::diff(
+                &previous,
+                current,
+                |l| vec![l.bounds],
+                iced_tiny_skia::Layer::damage,
+            ),
+            bounds,
+        );
+        previous = current.to_vec();
+        let diff = us(t);
+        let t = Instant::now();
+        view.renderer
+            .draw(&mut retained.as_mut(), &mut retained_mask, &vp, &dirty, bg);
+        let repaint = us(t);
+        mismatch_pixels += retained
+            .data()
+            .chunks_exact(4)
+            .zip(fresh.data().chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        let dirty_percent =
+            100. * dirty.iter().map(|r| r.area() as f64).sum::<f64>() / (bounds.area() as f64);
+        rows.push([
+            dispatch,
+            queue,
+            allocate,
+            paint,
+            readback,
+            diff,
+            repaint,
+            dirty_percent,
+        ]);
+    }
+    assert!(view.messages.is_empty());
+    let mut meds = Vec::new();
+    let mut p95 = Vec::new();
+    for j in 0..8 {
+        let mut sample: Vec<_> = rows.iter().map(|r| r[j]).collect();
+        sample.sort_by(f64::total_cmp);
+        meds.push((sample[14] + sample[15]) / 2.);
+        p95.push(sample[28]);
+    }
+    println!(
+        "cpu_pipeline scale={scale} layered={layered} layers={layer_count} mismatch_pixel_total={mismatch_pixels} metrics=[dispatch,queue,alloc,full_paint,rgba,diff,retained_paint,dirty_pct] p50={meds:?} p95={p95:?} raw={rows:?}"
+    );
+}
+
+/// The backend's real damage algorithm must produce exactly the same bytes as
+/// a fresh frame, including a two-buffer age during drawable gestures. Compare
+/// whole frames (not just center pixel and not just the exported document).
+#[cfg(not(feature = "gpu"))]
+#[test]
+fn retained_software_damage_matches_fresh_frame_at_fractional_scales() {
+    use iced_test::renderer::graphics::{Viewport, damage};
+    use iced_tiny_skia::Layer as RenderLayer;
+    struct Slot {
+        pixels: tiny_skia::Pixmap,
+        clip: tiny_skia::Mask,
+        old: Option<Vec<RenderLayer>>,
+    }
+    let theme = Theme::Dark;
+    let bg = theme.base().background_color;
+    // Large nonuniform alpha source exercises physical-size cache at every
+    // tested scale; it is generated locally rather than obtained from a desktop.
+    let (w, h) = (2400u32, 1600u32);
+    let pixels: Vec<u8> = (0..h)
+        .flat_map(|y| {
+            (0..w).flat_map(move |x| {
+                [
+                    (x % 256) as u8,
+                    (y % 256) as u8,
+                    ((x + y) % 256) as u8,
+                    if (x / 80 + y / 80) % 3 == 0 { 180 } else { 255 },
+                ]
+            })
+        })
+        .collect();
+    for scale in [1., 1.25, 1.5, 2.] {
+        for tool in [Tool::Crop, Tool::Rectangle, Tool::Line] {
+            let mut doc = Document::from_rgba(w, h, pixels.clone()).unwrap();
+            if tool != Tool::Crop {
+                assert!(doc.crop(PixelRect {
+                    x: 90,
+                    y: 70,
+                    width: 2200,
+                    height: 1440
+                }));
+                doc.add_layer(
+                    AnnotationKind::Redact,
+                    Geometry::Box(PixelRect {
+                        x: 1300,
+                        y: 800,
+                        width: 300,
+                        height: 170,
+                    }),
+                    Default::default(),
+                )
+                .unwrap();
+            }
+            let mut e = Editor::new();
+            let _ = e.update(Message::Resize(Size::new(1080., 740.)));
+            e.preview_scale = scale;
+            e.install(doc, "Synthetic alpha.png".into());
+            let _ = e.update(Message::Select(tool));
+            let mut view = Screen::new(&e);
+            let full = original_rect(e.doc.as_ref().unwrap());
+            let fit = picture(view.viewport(), full);
+            let pos = |x, y| project(fit, full, x, y);
+            let physical = Size::new(
+                (view.size.width * scale).round() as u32,
+                (view.size.height * scale).round() as u32,
+            );
+            let vp = Viewport::with_physical_size(physical, scale);
+            let bounds = Rectangle::with_size(vp.logical_size());
+            let mut buffers = [(); 2].map(|_| Slot {
+                pixels: tiny_skia::Pixmap::new(physical.width, physical.height).unwrap(),
+                clip: tiny_skia::Mask::new(physical.width, physical.height).unwrap(),
+                old: None,
+            });
+            view.point(pos(600.25, 420.25));
+            assert_eq!(view.press(), event::Status::Captured);
+            for i in 0..8 {
+                let end = if tool == Tool::Line {
+                    (1120.25 + (i * 19) as f32, 420.25)
+                } else {
+                    (1120.25 + (i * 19) as f32, 610.25 + (i * 13) as f32)
+                };
+                view.point(pos(end.0, end.1));
+                view.send(Event::Window(window::Event::RedrawRequested(
+                    iced::time::Instant::now(),
+                )));
+                view.tree.draw(
+                    &mut view.renderer,
+                    &theme,
+                    &Style {
+                        text_color: theme.base().text_color,
+                    },
+                    view.cursor,
+                );
+                let mut fresh = tiny_skia::Pixmap::new(physical.width, physical.height).unwrap();
+                let mut mask = tiny_skia::Mask::new(physical.width, physical.height).unwrap();
+                view.renderer
+                    .draw(&mut fresh.as_mut(), &mut mask, &vp, &[bounds], bg);
+                let slot = &mut buffers[i % 2];
+                let current = view.renderer.layers();
+                let dirty = slot
+                    .old
+                    .as_ref()
+                    .map(|old| {
+                        damage::group(
+                            damage::diff(old, current, |l| vec![l.bounds], RenderLayer::damage),
+                            bounds,
+                        )
+                    })
+                    .unwrap_or_else(|| vec![bounds]);
+                slot.old = Some(current.to_vec());
+                view.renderer
+                    .draw(&mut slot.pixels.as_mut(), &mut slot.clip, &vp, &dirty, bg);
+                let different = slot
+                    .pixels
+                    .data()
+                    .chunks_exact(4)
+                    .zip(fresh.data().chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert_eq!(
+                    different, 0,
+                    "retained software frame differs at {scale}×, {tool:?}, buffer age two, event {i}, damage {dirty:?}"
+                );
+                if tool != Tool::Crop && i >= 2 {
+                    // A local preview should not dirty an unchanged full crop.
+                    let area: f32 = dirty.iter().map(|r| r.area()).sum();
+                    assert!(area < bounds.area() * 0.3, "unbounded local damage: {area}");
+                }
+            }
+            assert_eq!(view.release(), event::Status::Captured);
+            let ms = std::mem::take(&mut view.messages);
+            drop(view);
+            apply(&mut e, ms);
+            let doc = e.doc.as_ref().unwrap();
+            if tool == Tool::Crop {
+                assert!(doc.crop_bounds().width < w);
+            } else {
+                assert_eq!(doc.layers().len(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn cached_transient_marks_and_moving_selection_appear_at_projected_positions() {
+    let theme = Theme::Dark;
+    for scale in [1., 1.25, 1.5, 2.] {
+        let source = (2400, 1600);
+        let gray = [130, 130, 130, 255];
+        let mut e = Editor::new();
+        drop(e.update(Message::Resize(Size::new(1080., 740.))));
+        e.preview_scale = scale;
+        let mut doc = Document::from_rgba(
+            source.0,
+            source.1,
+            gray.repeat((source.0 * source.1) as usize),
+        )
+        .unwrap();
+        assert!(doc.crop(PixelRect {
+            x: 120,
+            y: 100,
+            width: 2100,
+            height: 1300
+        }));
+        let redaction = doc
+            .add_layer(
+                AnnotationKind::Redact,
+                Geometry::Box(PixelRect {
+                    x: 1600,
+                    y: 900,
+                    width: 340,
+                    height: 220,
+                }),
+                Default::default(),
+            )
+            .unwrap();
+        e.install(doc, "Synthetic.png".into());
+        e.draft_style.color = [0, 255, 255, 255];
+        e.draft_style.stroke = 18.;
+        for tool in [Tool::Rectangle, Tool::Line] {
+            drop(e.update(Message::Select(tool)));
+            let mut view = Screen::new(&e);
+            let full = original_rect(e.doc.as_ref().unwrap());
+            let fit = picture(view.viewport(), full);
+            let p = |x, y| project(fit, full, x, y);
+            let start = p(490., 410.);
+            let end = p(1200., if tool == Tool::Line { 410. } else { 730. });
+            view.point(start);
+            assert_eq!(view.press(), event::Status::Captured);
+            view.point(end);
+            let f = view.frame(&theme, scale);
+            // Actual mark is drawn before commit at the independently projected
+            // stroke center. A tight cache clip must not translate or omit it.
+            let q = p(810., 410.);
+            let ink = sample(&f, q);
+            assert!(
+                ink[0] < 10 && ink[1] > 245 && ink[2] > 245,
+                "pending {tool:?} missing/shifted at {scale}×: {ink:?}"
+            );
+            assert!(
+                near(sample(&f, p(810., 363.)), gray),
+                "stroke leaked outside intended bounds"
+            );
+            assert_eq!(e.doc.as_ref().unwrap().layers().len(), 1);
+            assert_eq!(view.release(), event::Status::Captured);
+            let (_, _, messages) = view.finish();
+            apply(&mut e, messages);
+            assert_eq!(e.doc.as_ref().unwrap().layers().len(), 2);
+            drop(e.update(Message::Undo));
+            assert_eq!(e.doc.as_ref().unwrap().layers().len(), 1);
+        }
+        drop(e.update(Message::Select(Tool::Select)));
+        let mut view = Screen::new(&e);
+        let full = original_rect(e.doc.as_ref().unwrap());
+        let fit = picture(view.viewport(), full);
+        let p = |x, y| project(fit, full, x, y);
+        view.point(p(1770., 1010.));
+        assert_eq!(view.press(), event::Status::Captured);
+        view.point(p(1370., 1010.));
+        let f = view.frame(&theme, scale);
+        // Destination preview is only a dashed outline, and the original
+        // privacy mask must remain opaque until commit. Scan a conservative
+        // band around the projected new rectangle for the actual accent ink.
+        assert!(near(sample(&f, p(1770., 1010.)), [17, 17, 17, 255]));
+        assert!(near(sample(&f, p(1370., 1010.)), gray));
+        let a = p(1200., 900.);
+        let b = p(1540., 1120.);
+        let mut ink = 0usize;
+        for yy in ((a.y - 6.) * scale).floor() as u32..((b.y + 6.) * scale).ceil() as u32 {
+            for xx in ((a.x - 6.) * scale).floor() as u32..((b.x + 6.) * scale).ceil() as u32 {
+                let idx = ((yy * f.size.width + xx) * 4) as usize;
+                let px: [u8; 4] = f.rgba[idx..idx + 4].try_into().unwrap();
+                // The dashed 1.2pt stroke is partially antialiased at 1×.
+                // A neutral gray source has no green-dominant chroma; test
+                // for the accent after blending rather than a fully covered
+                // color sample (not guaranteed at fractional coordinates).
+                if px[1] > px[0].saturating_add(5) && px[1] > px[2].saturating_add(10) {
+                    ink += 1;
+                }
+            }
+        }
+        write_if_requested(&f, &format!("cpu-transient-selection-{scale}"));
+        assert!(
+            ink >= 10,
+            "candidate outline missing/shifted at {scale}× (accent pixels {ink})"
+        );
+        assert_eq!(view.release(), event::Status::Captured);
+        let (_, _, messages) = view.finish();
+        apply(&mut e, messages);
+        assert_eq!(
+            e.doc.as_ref().unwrap().layer(redaction).unwrap().bounds(),
+            (1200., 900., 340., 220.)
+        );
+        assert_eq!(out_pixel(&e, 1370, 1010), [17, 17, 17, 255]);
+        assert_eq!(out_pixel(&e, 1770, 1010), gray);
+    }
+}
+
+#[test]
+fn cached_frame_and_raster_refresh_after_crop_resize_dpi_and_document_replacement() {
+    let gray = [150, 150, 150, 255];
+    let new_color = [90, 160, 210, 255];
+    let theme = Theme::Dark;
+    let mut e = Editor::new();
+    drop(e.update(Message::Resize(Size::new(1080., 740.))));
+    e.install(
+        Document::from_rgba(2400, 1600, gray.repeat(2400 * 1600)).unwrap(),
+        "First.png".into(),
+    );
+    let mut view = Screen::new(&e);
+    let full = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), full);
+    let p = |x, y| project(fit, full, x, y);
+    assert!(near(sample(&view.frame(&theme, 1.), p(250., 600.)), gray));
+    view.point(p(400., 300.));
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(p(1400., 950.));
+    let f = view.frame(&theme, 1.);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(sample(&f, p(250., 620.))[0] < 100);
+    assert_eq!(view.release(), event::Status::Captured);
+    let (cache, renderer, messages) = view.finish();
+    apply(&mut e, messages);
+    let mut view = Screen::reused(&e, cache, renderer);
+    let f = view.frame(&theme, 1.);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(
+        sample(&f, p(250., 620.))[0] < 100,
+        "committed dim frame not refreshed"
+    );
+    let (cache, renderer, _) = view.finish();
+    drop(e.update(Message::Resize(Size::new(920., 610.))));
+    let mut view = Screen::reused(&e, cache, renderer);
+    let fit = picture(view.viewport(), full);
+    let p = |x, y| project(fit, full, x, y);
+    let f = view.frame(&theme, 1.);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(
+        sample(&f, p(250., 620.))[0] < 100,
+        "old surface-size cache remained"
+    );
+    let (cache, renderer, _) = view.finish();
+    let win = window::Id::unique();
+    e.window = Some(win);
+    drop(e.update(Message::ScaleFactor(win, 1.5)));
+    let mut view = Screen::reused(&e, cache, renderer);
+    let f = view.frame(&theme, 1.5);
+    assert!(near(sample(&f, p(900., 620.)), gray));
+    assert!(
+        sample(&f, p(250., 620.))[0] < 100,
+        "same-size DPI change invalidated fit incorrectly"
+    );
+    let (cache, renderer, _) = view.finish();
+    // Same view size / same nominal ROI coordinates, different source aspect.
+    e.install(
+        Document::from_rgba(1600, 2400, new_color.repeat(1600 * 2400)).unwrap(),
+        "Second.png".into(),
+    );
+    let mut view = Screen::reused(&e, cache, renderer);
+    let full = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), full);
+    let p = |x, y| project(fit, full, x, y);
+    let f = view.frame(&theme, 1.5);
+    assert!(
+        near(sample(&f, p(250., 620.)), new_color),
+        "old raster or old crop mask survived document replacement"
+    );
+    view.point(p(400., 300.));
+    assert_eq!(view.press(), event::Status::Captured);
+    view.point(p(1400., 950.));
+    let f = view.frame(&theme, 1.5);
+    assert!(
+        near(sample(&f, p(900., 620.)), new_color),
+        "old crop geometry reused for replacement source"
+    );
+    assert!(
+        sample(&f, p(250., 620.))[2] < 150,
+        "replacement's active crop outside remains undimmed"
+    );
+    assert_eq!(view.release(), event::Status::Captured);
+    let (_, _, messages) = view.finish();
+    apply(&mut e, messages);
+    let crop = e.doc.as_ref().unwrap().crop_bounds();
+    assert!(crop.width < 1600 && crop.height < 2400);
+}
+
+// Deliberately separate from the historical CPU-only trace. Both explicit
+// backends use the same production tree, fixture, events, and snapshot boundary.
+// A request for an unavailable backend fails; a silent fallback cannot enter
+// the comparison. The environment also determines whether wgpu is software.
+fn populate_benchmark_layers(doc: &mut Document) {
+    use crate::annotation::{AnnotationKind as K, Geometry as G, Style};
+    let rect = |x, y, width, height| PixelRect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let base = Style {
+        color: [236, 90, 100, 255],
+        stroke: 12.,
+        font_size: 56.,
+        block: 18,
+        ..Style::default()
+    };
+    for (kind, geometry, style) in [
+        (
+            K::Brush,
+            G::Path(vec![(260., 250.), (420., 360.), (670., 260.), (730., 360.)]),
+            base,
+        ),
+        (
+            K::Highlight,
+            G::Box(rect(1050, 250, 460, 100)),
+            Style {
+                color: [255, 230, 60, 255],
+                ..base
+            },
+        ),
+        (
+            K::Line,
+            G::Path(vec![(300., 600.), (650., 750.), (920., 680.)]),
+            Style {
+                dashed: true,
+                ..base
+            },
+        ),
+        (
+            K::Arrow,
+            G::Path(vec![(1300., 600.), (1650., 825.)]),
+            Style {
+                end: Cap::Arrow,
+                ..base
+            },
+        ),
+        (K::Rectangle, G::Box(rect(1900, 400, 560, 400)), base),
+        (K::Ellipse, G::Box(rect(2700, 420, 460, 330)), base),
+        (
+            K::Text,
+            G::Text {
+                position: (360., 1020.),
+                value: "Pentad Capture • 4K".into(),
+            },
+            base,
+        ),
+        (
+            K::Step,
+            G::Step {
+                position: (1100., 1080.),
+                number: 1,
+            },
+            base,
+        ),
+        (K::Blur, G::Box(rect(1500, 1000, 500, 380)), base),
+        (K::Spotlight, G::Box(rect(2100, 950, 850, 500)), base),
+        (K::Redact, G::Box(rect(2000, 1540, 400, 170)), base),
+    ] {
+        assert!(doc.add_layer(kind, geometry, style).is_ok());
+    }
+}
+
+#[test]
+#[ignore = "opt-in cross-renderer 4K matrix; requires a synthetic scene and, for wgpu, a working adapter"]
+fn headless_backend_trace() {
+    let path =
+        PathBuf::from(std::env::var_os("PENTAD_CAPTURE_BENCH_SCENE").expect("synthetic 4K PNG"));
+    let backend =
+        std::env::var("PENTAD_CAPTURE_BENCH_BACKEND").expect("explicit tiny-skia or wgpu");
+    assert!(matches!(backend.as_str(), "tiny-skia" | "wgpu"));
+    let scene = std::env::var("PENTAD_CAPTURE_BENCH_LAYERS").expect("explicit 0 or 11");
+    assert!(matches!(scene.as_str(), "0" | "11"));
+    let scale: f32 = std::env::var("PENTAD_CAPTURE_BENCH_SCALE")
+        .expect("explicit scale")
+        .parse()
+        .unwrap();
+    assert!([1., 1.25, 1.5, 2.].contains(&scale));
+    let start = Instant::now();
+    let mut e = Editor::new();
+    let _ = e.update(Message::Resize(Size::new(1080., 740.)));
+    // Set the scale exactly as the window-event path would before the first frame.
+    e.preview_scale = scale;
+    let mut doc = Document::open_png(&path).unwrap();
+    assert_eq!(doc.original_size(), (3840, 2160));
+    if scene == "11" {
+        populate_benchmark_layers(&mut doc);
+    }
+    let layers = doc.layers().len();
+    assert_eq!(layers, scene.parse::<usize>().unwrap());
+    e.install(doc, "Synthetic.png".into());
+    let mut view = Screen::with_backend(&e, &backend);
+    let theme = Theme::Dark;
+    let initial = view.frame(&theme, scale);
+    let first_ms = start.elapsed().as_secs_f64() * 1000.;
+    black_box(initial);
+    println!("PENTAD_READY");
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    view.click("crop");
+    let (cache, renderer, messages) = view.finish();
+    apply(&mut e, messages);
+    let mut view = Screen::reused(&e, cache, renderer);
+    let c = original_rect(e.doc.as_ref().unwrap());
+    let fit = picture(view.viewport(), c);
+    black_box(view.frame(&theme, scale));
+    view.point(project(fit, c, 600.25, 420.25));
+    assert_eq!(view.press(), event::Status::Captured);
+    black_box(view.frame(&theme, scale));
+    let mut dispatch = Vec::new();
+    let mut completed = Vec::new();
+    let mut checksum: u64 = 0;
+    let mut colors = std::collections::BTreeSet::new();
+    // Capture a few samples outside timing to catch trivially blank output.
+    // Full screenshot data is black-boxed; both backends have the same readback.
+    for i in 0..30 {
+        let location = project(
+            fit,
+            c,
+            2200.25 + (i % 5) as f32 * 24.,
+            1320.25 + (i % 7) as f32 * 14.,
+        );
+        let t = Instant::now();
+        assert_eq!(view.point(location), event::Status::Captured);
+        dispatch.push(t.elapsed().as_secs_f64() * 1000.);
+        let frame = view.frame(&theme, scale);
+        completed.push(t.elapsed().as_secs_f64() * 1000.);
+        // Sample real rendered pixels, and assert frames are not empty or uniform.
+        for p in [
+            fit.center(),
+            project(fit, c, 900., 700.),
+            project(fit, c, 3000., 1700.),
+        ] {
+            let px = sample(&frame, p);
+            colors.insert(px);
+            checksum = checksum.wrapping_add(u32::from_le_bytes(px) as u64);
+        }
+        black_box(frame);
+        assert!(view.messages.is_empty());
+    }
+    assert!(colors.len() > 1, "uniform rendered samples");
+    let peak = fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+        s.lines()
+            .find(|l| l.starts_with("VmHWM:"))
+            .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+    });
+    assert_eq!(view.release(), event::Status::Captured);
+    let messages = std::mem::take(&mut view.messages);
+    drop(view);
+    apply(&mut e, messages);
+    let d = e.doc.as_ref().unwrap();
+    assert!(d.crop_bounds().width < 3840);
+    assert_eq!(d.layers().len(), layers);
+    println!("raw_dispatch_ms {dispatch:?}\nraw_move_to_rgba_ms {completed:?}");
+    let sorted = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        ((v[14] + v[15]) / 2., v[28])
+    };
+    let (dispatch50, dispatch95) = sorted(dispatch);
+    let (complete50, complete95) = sorted(completed);
+    // Report timings alongside all unrounded per-event samples above.
+    println!(
+        "backend4k backend={backend} layers={layers} scale={scale} mode={} viewport=1080x740 scene=3840x2160 moves=30 first_rgba_ms={first_ms:.3} dispatch_p50_ms={dispatch50:.4} dispatch_p95_ms={dispatch95:.4} move_to_rgba_p50_ms={complete50:.3} move_to_rgba_p95_ms={complete95:.3} process_peak_kib={peak:?} sample_checksum={checksum}",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "opt-in adapter identity probe; run separately from timed process"]
+fn probe_wgpu_adapter() {
+    use iced::wgpu;
+    // Same instance/selection settings as iced_wgpu 0.14 Headless::new.
+    let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends,
+        flags: wgpu::InstanceFlags::empty(),
+        ..wgpu::InstanceDescriptor::default()
+    });
+    let available = instance.enumerate_adapters(backends);
+    for adapter in &available {
+        println!("available_adapter {:?}", adapter.get_info());
+    }
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+    }))
+    .expect("requested wgpu adapter unavailable");
+    println!("selected_adapter {:?}", adapter.get_info());
 }

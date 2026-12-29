@@ -11,7 +11,7 @@ default = ["gui"]
 gui = ["platform", "dep:iced", "dep:rfd", "dep:bytes"]
 platform = ["dep:arboard", "dep:tokio", "dep:url", "dep:zbus", "dep:futures-util", "dep:wayland-client", "dep:serde_json", "dep:roxmltree", "dep:base64", "dep:unicode-general-category"]
 gpu = ["gui", "iced/wgpu"]
-proof = ["gui", "dep:iced_test"]
+proof = ["gui", "dep:iced_test", "dep:iced_tiny_skia"]
 
 [dependencies]
 png = "=0.18.1"
@@ -22,6 +22,7 @@ tempfile = "3"
 bytes = { version = "1", optional = true }
 iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "canvas", "image-without-codecs", "svg", "tokio", "x11", "wayland", "advanced", "linux-theme-detection"], optional = true }
 iced_test = { version = "=0.14.0", optional = true }
+iced_tiny_skia = { version = "=0.14.1", optional = true }
 rfd = { version = "=0.16.0", default-features = false, features = ["xdg-portal", "tokio", "wayland"], optional = true }
 arboard = { version = "3.6", features = ["wayland-data-control"], optional = true }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "process", "io-util", "macros", "net"], optional = true }

@@ -83,15 +83,21 @@ prior dock; editor shortcuts cannot modify or export behind the capture menu.
   The original remains unchanged; Save does not overwrite existing files.
 - `ui.rs` / `ui/`: production iced editor using the existing Geist font and
   Capture icons under their existing license notices. The fitted source image, selection frame, floating dock and edit/gesture overlays
-  are separate from export rendering. At a known 1× native scale, a single
-  fit-sized premultiplied-alpha-aware preview (at most 4,194,304 samples) is
-  cached by source identity and size; dragging does not repeat 4K CPU resampling.
-  Unknown or fractional/higher scale uses the established full-resolution
-  path for an unannotated source. Committed layered previews are bounded and cached
+  are separate from export rendering. At a known native scale, a single
+  physical-fit-sized premultiplied-alpha-aware preview (at most 4,194,304 samples)
+  is cached by source identity and dimensions; dragging does not repeat 4K CPU
+  resampling at fractional DPI. Unknown scale, magnification and oversized
+  surfaces retain the full-resolution source path. A fully visible fitted source
+  needs no additional renderer clip layer; crop-only/redacted overlays still use
+  explicit clipping. Committed layered previews are bounded and cached
   by source identity, revision and viewport. Dragging shows transient geometry
   without recompositing the complete screenshot for every pointer position; a
   moved layer is outlined until release and pixelation commits on release. Source
-  geometry and full-size export remain unchanged. Viewport
+  geometry and full-size export remain unchanged. The static crop frame/mask
+  has its own geometry cache, and each dynamic annotation has conservative
+  padded damage. Changing crop bounds invalidates one full-frame cache (instead
+  of multiple overlapping shade damages). The actual software damage algorithm
+  is covered by retained-vs-fresh pixel tests with a two-buffer age. Viewport
   points map to original-image pixel coordinates, not screen coordinates.
 - `platform.rs`: capture and clipboard are separate from editor logic. Linux
   acquisition uses the desktop Screenshot Portal chooser, or explicit local
@@ -231,6 +237,10 @@ pointer + full repaint/readback: 7.86 / 15.35 / 13.54 ms, respectively. Peak RSS
 This does not claim true compositor latency; icon captions did not cause a
 median full-frame regression in this paired software test.
 
+See also the [CPU stage profiling and damage experiment](CPU-RENDER-PROFILE.md),
+which separates full software paint from allocation/conversion and retained-buffer
+software damage. These are not physical compositor latency measurements.
+
 ## Validation and release gate
 
 Run tests separately, with the GUI proof harness opt-in:
@@ -270,3 +280,7 @@ Primary references: [iced canvas](https://docs.rs/iced/0.14.0/iced/widget/canvas
 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html),
 [XDG Request](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html),
 [arboard clipboard ownership](https://docs.rs/arboard/latest/arboard/struct.Clipboard.html).
+
+## Further renderer qualification
+
+See [integrated 4K/1080p comparison](RENDERER-OPTIMIZATION-RESULTS.md), [CPU retained-damage analysis](CPU-RENDER-PROFILE.md), [optional GPU backend qualification](GPU-RENDERER.md), and [competitor measurement protocol](benchmarks/COMPETITOR-PROTOCOL.md). The [canonical fixtures](benchmarks/fixtures/README.md) include 4K and 1080p synthetic sources. Native Hyprland first-observed-window sampling has a [separate opt-in runner](benchmarks/native-startup-readme.md); no physical results are claimed.
