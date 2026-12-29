@@ -1,0 +1,224 @@
+{
+  "license": "Apache-2.0 (Material Symbols artwork); GPL-3.0-only (Pentad local artwork, where marked)",
+  "license_file": "../../../../LICENSES/material-symbols-Apache-2.0.txt",
+  "pentad_shell_revision": "5617a04c0ac6f13dcdbdd09238f9dd2d32442cda",
+  "icons": [
+    {
+      "file": "near-me-symbolic.svg",
+      "sha256": "4436791ac0c0f43f01cba7e374a3198b1988201d274fd92856eb954544ad6ca3",
+      "shell_path": "quickshell/assets/icons/material/screenshot/near-me-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/near_me/materialsymbolsrounded/near_me_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "close-symbolic.svg",
+      "sha256": "f481a2803e86f930026f82eb8e82cdb409f9f8dae6311b4b166db463685a7a69",
+      "shell_path": "quickshell/assets/icons/material/media/close-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/close/materialsymbolsrounded/close_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "folder-open-symbolic.svg",
+      "sha256": "24d8f6a10b196f525eef352a75d848e30b55371c9919bde6750bfaca7d83de79",
+      "shell_path": "quickshell/assets/icons/material/tools/folder-open-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/folder_open/materialsymbolsrounded/folder_open_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "screenshot-region-symbolic.svg",
+      "sha256": "553d25ad2b0b1b20b303bcb1b935fe335ee876ddfed8ccfe33b2bcbae245cd31",
+      "shell_path": "quickshell/assets/icons/material/controls/screenshot-region-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/screenshot_region/materialsymbolsrounded/screenshot_region_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "crop-symbolic.svg",
+      "sha256": "3c209adf4cd8934c47bb84607afd986e2c9698048bec101ae9e0bdfa071c9fb3",
+      "shell_path": "quickshell/assets/icons/material/screenshot/crop-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/crop/materialsymbolsrounded/crop_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "format-color-fill-symbolic.svg",
+      "sha256": "a039db2304d630641327193a7734c70eaa04b427101ac4669a0875bc2959be42",
+      "shell_path": "quickshell/assets/icons/material/screenshot/format-color-fill-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/format_color_fill/materialsymbolsrounded/format_color_fill_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "undo-symbolic.svg",
+      "sha256": "292677ceeba349ff302b61f2192edd00e26c73c3a34383a9c7d960b5b1ca545b",
+      "shell_path": "quickshell/assets/icons/material/screenshot/undo-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/undo/materialsymbolsrounded/undo_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "redo-symbolic.svg",
+      "sha256": "36d17ef43f467a4a13d22aed47739cbd72f765cee6f340b0a4479a1c8496bbea",
+      "shell_path": "quickshell/assets/icons/material/screenshot/redo-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/redo/materialsymbolsrounded/redo_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "content-copy-symbolic.svg",
+      "sha256": "2cd542ca533f3ca6afebc285931c91c09484eeb67166b6d13bf89d661aa615bc",
+      "shell_path": "quickshell/assets/icons/material/screenshot/content-copy-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/content_copy/materialsymbolsrounded/content_copy_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "save-symbolic.svg",
+      "sha256": "21c0c9597a5a6b681881f1e0eee4a22b3e913f0059515fa21dcdcb86607c9576",
+      "shell_path": "quickshell/assets/icons/material/screenshot/save-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/save/materialsymbolsrounded/save_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "edit-symbolic.svg",
+      "sha256": "45e58657eb8f4b021948ffa06206330ae3f9270a3df4110892e8bf098d538d16",
+      "shell_path": "quickshell/assets/icons/material/screenshot/edit-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/edit/materialsymbolsrounded/edit_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "ink-highlighter-symbolic.svg",
+      "sha256": "b2beb42845ebfa54996c3409c42eb975d68459a135466bda1f88db6b234ed4a5",
+      "shell_path": "quickshell/assets/icons/material/screenshot/ink-highlighter-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/ink_highlighter/materialsymbolsrounded/ink_highlighter_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "horizontal-rule-symbolic.svg",
+      "sha256": "9e8a32e640df97ddaa0d834407607d75764f3d532f70898a966e9545f3acf9df",
+      "shell_path": "quickshell/assets/icons/material/screenshot/horizontal-rule-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/horizontal_rule/materialsymbolsrounded/horizontal_rule_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "north-east-symbolic.svg",
+      "sha256": "a04700db707ec7359d7014250dd812bcd0426c170689d20a7af8431d5074d0f1",
+      "shell_path": "quickshell/assets/icons/material/screenshot/north-east-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/north_east/materialsymbolsrounded/north_east_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "rectangle-symbolic.svg",
+      "sha256": "0e9d040c12cdbbb86ef788874f5d8b618d98f5bf8414bbef501f6b8e25797c03",
+      "shell_path": "quickshell/assets/icons/material/screenshot/rectangle-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/rectangle/materialsymbolsrounded/rectangle_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "circle-symbolic.svg",
+      "sha256": "9f1a23192b04e1c5173eb5db721eaea7faf81929b15ecbea1c7c7f92d19b7111",
+      "shell_path": "quickshell/assets/icons/material/screenshot/circle-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/circle/materialsymbolsrounded/circle_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "text-fields-symbolic.svg",
+      "sha256": "256942358f06d938c8cbde8585ae3ba86416951d24e6fae5d5460361a46abdf8",
+      "shell_path": "quickshell/assets/icons/material/screenshot/text-fields-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/text_fields/materialsymbolsrounded/text_fields_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "counter-1-symbolic.svg",
+      "sha256": "70c0aba605663963044c805fb0d297fac3ae071b6677d9a644fc65e0e64b811c",
+      "shell_path": "quickshell/assets/icons/material/screenshot/counter-1-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/counter_1/materialsymbolsrounded/counter_1_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "blur-on-symbolic.svg",
+      "sha256": "d50c871694c56f876945cff891ec6d36eb033138db64c9321ca011065269a05f",
+      "shell_path": "quickshell/assets/icons/material/screenshot/blur-on-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/blur_on/materialsymbolsrounded/blur_on_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "flare-symbolic.svg",
+      "sha256": "fea5bed45fda7ecd46fc8201f671ee0b9f559d5845a5ccdae29cd63af9c6b5de",
+      "shell_path": "quickshell/assets/icons/material/screenshot/flare-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/flare/materialsymbolsrounded/flare_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "layers-symbolic.svg",
+      "sha256": "ab5511bd982a72e561c2bd31a0da7693feb31d6417919317cccae2b58754112e",
+      "shell_path": "quickshell/assets/icons/material/screenshot/layers-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/layers/materialsymbolsrounded/layers_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "more-horiz-symbolic.svg",
+      "sha256": "649ca5a339fa79a296868bf61eafdeb615487c8710247fc0b570d1b135a22cff",
+      "shell_path": "quickshell/assets/icons/material/stash/more-horiz-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/more_horiz/materialsymbolsrounded/more_horiz_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "visibility-symbolic.svg",
+      "sha256": "04496562c8d2db256d2bb059e7fd095b2cef652f73c5a6c83d8982d83f2d6cc2",
+      "shell_path": "quickshell/assets/icons/material/screenshot/visibility-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/visibility/materialsymbolsrounded/visibility_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "visibility-off-symbolic.svg",
+      "sha256": "918159db06490944de73e366bacdb24dd13f86fa6d681b0ac7d400cb85afef46",
+      "shell_path": "quickshell/assets/icons/material/screenshot/visibility-off-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/visibility_off/materialsymbolsrounded/visibility_off_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lock-symbolic.svg",
+      "sha256": "491821b1ebc1db11296ca87e8094e7414149f04e749b7572a03a0e0e2b2de4e7",
+      "shell_path": "quickshell/assets/icons/material/screenshot/lock-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/lock/materialsymbolsrounded/lock_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "lock-open-symbolic.svg",
+      "sha256": "55ae07841ba23f32d3fdf492c39c121159baa82f4b4f5a5820eba27cdbc21db0",
+      "shell_path": "quickshell/assets/icons/material/tools/lock-open-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/lock_open/materialsymbolsrounded/lock_open_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "chevron-right-symbolic.svg",
+      "sha256": "cde4cb29b0f4acd06c24d986a2f2f84b1d023d57d972e3c682580e5268ae5060",
+      "shell_path": "quickshell/assets/icons/material/chevron-right-symbolic.svg",
+      "license": "GPL-3.0-only",
+      "source": "Pentad Shell local symbolic artwork (same file, no upstream URL asserted)"
+    },
+    {
+      "file": "delete-symbolic.svg",
+      "sha256": "2ebb6befb42b059258dba773838ae5c519f129d9e089f9092c14eb95ea68071e",
+      "shell_path": "quickshell/assets/icons/material/network/delete-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/delete/materialsymbolsrounded/delete_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "keep-symbolic.svg",
+      "sha256": "5956add3dd188f43010e983c4facce2ba28e476f2a9c73e868d1a693d5f25ce5",
+      "shell_path": "quickshell/assets/icons/material/screenshot/keep-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/keep/materialsymbolsrounded/keep_fill1_20px.svg",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "ocr-symbolic.svg",
+      "sha256": "ba6f8d043680f947add5caaeb402e70ddde2c17aeafe9d4ccb797548d49ac4fd",
+      "shell_path": "quickshell/assets/icons/material/ocr-symbolic.svg",
+      "license": "GPL-3.0-only",
+      "source": "Pentad Shell local symbolic artwork (same file, no upstream URL asserted)"
+    },
+    {
+      "file": "qr-code-2-symbolic.svg",
+      "sha256": "2142a826fb08e72da6c2bfd96b68f8dbd59637b3c94e2b9c30447bfa045ff4a6",
+      "shell_path": "quickshell/assets/icons/material/tools/qr-code-2-symbolic.svg",
+      "url": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/symbols/web/qr_code_2/materialsymbolsrounded/qr_code_2_fill1_20px.svg",
+      "license": "Apache-2.0"
+    }
+  ]
+}

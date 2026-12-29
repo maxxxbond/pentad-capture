@@ -132,6 +132,15 @@ captures and private edited OCR copies are discarded when no longer needed.
 Only local regular PNG files are accepted; symlinks are rejected. Recording,
 scrolling capture and replay belong to a future phase of the standalone product.
 
+## Experimental Rust/iced editor
+
+A separate, opt-in Rust/iced editor is being evaluated against the Qt/Cairo
+reference. It now includes the 11 annotation modes, editable layers, a responsive
+floating tool rail, local QR/OCR actions and a separate pinned preview. See
+[Rust/iced experiment](docs/RUST-ICED.md) and [parity checklist](docs/RUST-ICED-PARITY.md)
+for build instructions, verification and remaining release gates. The existing
+packaged editor is unchanged.
+
 ## Help test it
 
 Please report the distro, version, desktop/compositor, display count/scaling,
