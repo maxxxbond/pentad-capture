@@ -141,6 +141,36 @@ floating tool rail, local QR/OCR actions and a separate pinned preview. See
 for build instructions, verification and remaining release gates. The existing
 packaged editor is unchanged.
 
+**Rust/iced alpha installation on Arch-based systems.** The independent
+`pentad-capture-iced` package is a preview and uses the CPU renderer. Once
+published in the trusted signed Pentad repository, install it with:
+
+```sh
+sudo pacman -Syu pentad-capture-iced
+```
+
+This command is a future distribution path, not a claim that the package is
+already published. A separately built and verified package is available only
+when the corresponding [release](https://github.com/maxxxbond/pentad-capture/releases)
+lists it; the Qt RC1 release is not the iced editor. To build the exact current
+source instead:
+
+```sh
+sudo pacman -Syu --needed base-devel git python rust
+git clone https://github.com/maxxxbond/pentad-capture.git
+cd pentad-capture
+python scripts/prepare_iced_arch.py --output iced-arch-build
+cd iced-arch-build
+makepkg -si
+```
+
+Launch `pentad-capture-iced` or **Pentad Capture (Rust preview)** from the
+application menu. Both editors can coexist. Remove only the preview with
+`sudo pacman -R pentad-capture-iced`. No Qt, Python, compiler or Rust toolchain
+is required to run the prebuilt iced package. See
+[the iced packaging and release gate](docs/ICED-PACKAGING.md) for precise
+availability, scope and validation.
+
 ## Help test it
 
 Please report the distro, version, desktop/compositor, display count/scaling,
