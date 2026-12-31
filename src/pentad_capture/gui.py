@@ -34,15 +34,21 @@ class Canvas(QWidget):
         self.stroke=4
         self.ink=QColor('#e45d63')
         self.points=[]
+        # Only the current gesture owns this transient preview path.
+        # points remains the document-space conversion source on release.
+        self._brush_path=QPainterPath()
         self.qr_bounds=[]
         self.setCursor(Qt.CursorShape.CrossCursor)
     def set_image(self,image,crop=None):
         self.image=QPixmap.fromImage(image)
         self.crop=crop
-        self.start=self.end=None
-        self.points=[]
+        self.clear_gesture()
         self.qr_bounds=[]
         self.update()
+    def clear_gesture(self):
+        self.start=self.end=None
+        self.points=[]
+        self._brush_path=QPainterPath()
     def viewport(self):
         if self.image.isNull():
             return QRectF()
@@ -79,10 +85,7 @@ class Canvas(QWidget):
                 if self.mode == 'brush':
                     width=max(1,self.stroke*self.viewport().width()/max(1,self.crop['width']))
                     p.setPen(QPen(self.ink,width,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
-                    path=QPainterPath(self.start)
-                    for point in self.points[1:]:
-                        path.lineTo(point)
-                    p.drawPath(path)
+                    p.drawPath(self._brush_path)
                 else:
                     p.setPen(QPen(QColor('#e8c76d'),2,Qt.PenStyle.DashLine))
                     if self.mode in ('arrow','line'):
@@ -95,19 +98,26 @@ class Canvas(QWidget):
         if event.button()==Qt.MouseButton.LeftButton and self.crop and self.viewport().adjusted(-0.51,-0.51,0.51,0.51).contains(event.position()):
             self.start=self.end=event.position()
             self.points=[self.start]
+            self._brush_path=QPainterPath(self.start)
             self.update()
     def mouseMoveEvent(self,event):
         if self.start is not None:
+            previous=self.end
             self.end=event.position()
-            if self.mode=='brush' and len(self.points)<4096 and self.points[-1]!=self.end:
-                self.points.append(self.end)
-            self.update()
+            if self.mode=='brush':
+                # The visible preview is unchanged at the point cap or on
+                # repeated positions; the release endpoint is still committed.
+                if len(self.points)<4096 and self.points[-1]!=self.end:
+                    self.points.append(self.end)
+                    self._brush_path.lineTo(self.end)
+                    self.update()
+            elif self.end!=previous:
+                self.update()
     def mouseReleaseEvent(self,event):
         if self.start is not None and event.button()==Qt.MouseButton.LeftButton:
             a,b=self.image_point(self.start),self.image_point(event.position())
             points=[self.image_point(p) for p in self.points]
-            self.start=self.end=None
-            self.points=[]
+            self.clear_gesture()
             self.update()
             if a is not None and b is not None:
                 if self.mode=='brush':
@@ -270,8 +280,7 @@ class Window(QWidget):
         self.size_control.blockSignals(False)
         self.update_ink()
         self.refresh_buttons()
-        self.canvas.start=self.canvas.end=None
-        self.canvas.points=[]
+        self.canvas.clear_gesture()
         self.canvas.update()
     def choose_color(self):
         color=QColorDialog.getColor(QColor(self.ink),self,'Annotation color')

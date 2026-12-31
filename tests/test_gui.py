@@ -44,6 +44,66 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(shot._png_size(self.path),(100,80))
         QTest.mouseClick(self.w.undo_btn,Qt.MouseButton.LeftButton)
         self.assertEqual(self.w.preview.pixelColor(expected[0]//3,expected[1]//3).red(),255)
+    def test_brush_preview_builds_segments_once_and_no_repaint_after_cap(self):
+        from PySide6.QtCore import QEvent, QPointF
+        from PySide6.QtGui import QMouseEvent, QPainterPath
+        class CountingPath(QPainterPath):
+            lines=0
+            def lineTo(self,*args):
+                CountingPath.lines+=1
+                return super().lineTo(*args)
+
+        self.assertTrue(self.w.load_path(self.path))
+        self.w.switch_mode('brush')
+        canvas=self.w.canvas
+        view=canvas.viewport()
+        def point(i):
+            return QPointF(view.left()+10+i/100,view.top()+20+i/150)
+        def send(kind,p):
+            button=Qt.MouseButton.LeftButton if kind!=QEvent.Type.MouseMove else Qt.MouseButton.NoButton
+            buttons=Qt.MouseButton.NoButton if kind==QEvent.Type.MouseButtonRelease else Qt.MouseButton.LeftButton
+            event=QMouseEvent(kind,p,QPointF(canvas.mapToGlobal(p.toPoint())),button,buttons,Qt.KeyboardModifier.NoModifier)
+            self.app.sendEvent(canvas,event)
+        with patch('pentad_capture.gui.QPainterPath',CountingPath):
+            send(QEvent.Type.MouseButtonPress,point(0))
+            for i in range(1,21):send(QEvent.Type.MouseMove,point(i))
+            first=canvas.grab().toImage()
+            for _ in range(5):
+                self.assertEqual(canvas.grab().toImage(),first)
+            self.assertEqual(CountingPath.lines,20,'Only actual appended segments build the preview path')
+            with patch.object(canvas,'update',wraps=canvas.update) as repaint:
+                send(QEvent.Type.MouseMove,point(20))
+                repaint.assert_not_called()
+                for i in range(21,4096):send(QEvent.Type.MouseMove,point(i))
+                self.assertEqual(len(canvas.points),4096)
+                self.assertEqual(CountingPath.lines,4095)
+                repaint.reset_mock()
+                for i in range(4096,4110):send(QEvent.Type.MouseMove,point(i))
+                repaint.assert_not_called()
+                self.assertEqual(len(canvas.points),4096)
+            committed=[]
+            canvas.brushDrawn.connect(committed.append)
+            release=QPointF(view.right()-20,view.bottom()-20)
+            final_point=canvas.image_point(release)
+            send(QEvent.Type.MouseButtonRelease,release)
+            self.assertEqual(len(committed),1)
+            self.assertEqual(len(committed[0]),4097)
+            self.assertEqual(committed[0][-1],final_point)
+            self.assertTrue(canvas._brush_path.isEmpty())
+            self.assertEqual(canvas.points,[])
+            send(QEvent.Type.MouseButtonPress,point(0));send(QEvent.Type.MouseMove,point(10))
+            self.w.switch_mode('crop')
+            self.assertIsNone(canvas.start)
+            self.assertTrue(canvas._brush_path.isEmpty())
+            self.w.switch_mode('brush')
+            send(QEvent.Type.MouseButtonPress,point(0));send(QEvent.Type.MouseMove,point(10))
+            self.assertTrue(self.w.load_path(self.path))
+            self.assertIsNone(canvas.start)
+            self.assertTrue(canvas._brush_path.isEmpty())
+            send(QEvent.Type.MouseButtonRelease,release)
+            self.assertEqual(len(committed),1,'A stale brush must not commit on the next document')
+            self.assertEqual(self.w.document.state['annotations'],[])
+
     def test_bad_image_does_not_destroy_open_image(self):
         self.assertTrue(self.w.load_path(self.path))
         bad=Path(self.tmp.name)/'bad.png';bad.write_bytes(b'bad')
