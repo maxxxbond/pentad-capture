@@ -37,6 +37,48 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(doc.undo())
         q=doc.save(self.root)
         self.assertNotEqual(p,q);self.assertEqual(pixel(q,3,3),pixel(self.source,5,5))
+    def test_document_owns_single_validated_snapshot_decode_until_close(self):
+        original=self.source.read_bytes()
+        with patch.object(shot,'_png',wraps=shot._png) as decode:
+            doc=Document(self.source);self.addCleanup(doc.close)
+            snapshot=doc.path
+            decode.assert_called_once_with(snapshot)
+            self.assertEqual(snapshot.read_bytes(),original)
+            self.assertEqual(stat.S_IMODE(snapshot.stat().st_mode),0o600)
+            self.assertEqual(stat.S_IMODE(snapshot.parent.stat().st_mode),0o700)
+            self.source.unlink()
+            before=doc.render()
+            self.assertTrue(doc.box('crop',(2,2),(22,18)))
+            edited=doc.save(self.root)
+            self.assertEqual(shot._png_size(edited),(20,16))
+            self.assertTrue(doc.undo())
+            self.assertEqual(doc.render(),before)
+            self.assertEqual(decode.call_count,1)
+            doc.close()
+            self.assertFalse(snapshot.parent.exists())
+
+    def test_copy_only_releases_surface_and_malformed_snapshot_is_removed(self):
+        from unittest.mock import Mock
+        real_decode=shot._png
+        decoded=[]
+        def decode(path):
+            surface,w,h=real_decode(path)
+            lease=Mock(wraps=surface);decoded.append(lease)
+            return lease,w,h
+        target=self.root/'copied.png'
+        with patch.object(shot,'_png',side_effect=decode) as count:
+            self.assertEqual(copy_png(self.source,target),(120,80))
+            count.assert_called_once_with(target)
+        decoded[0].finish.assert_called_once_with()
+        self.assertEqual(target.read_bytes(),self.source.read_bytes())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode),0o600)
+        broken=self.root/'truncated.png';broken.write_bytes(self.source.read_bytes()[:30])
+        rejected=self.root/'rejected.png'
+        with self.assertRaises((ValueError,cairo.Error)):
+            copy_png(broken,rejected)
+        self.assertFalse(rejected.exists())
+        self.assertEqual(broken.read_bytes(),self.source.read_bytes()[:30])
+
     def test_invalid_load_preserves_existing_destination_and_rejects_nonlocal(self):
         dest=self.root/'fixed.png';dest.write_bytes(b'old')
         with self.assertRaises(FileExistsError):copy_png(self.source,dest)
