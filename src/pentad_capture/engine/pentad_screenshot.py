@@ -382,27 +382,39 @@ def _draw_annotation(ctx: cairo.Context, a: dict, font_family: str) -> None:
     else:
         ctx.stroke()
 
-def _render_surface(source: cairo.ImageSurface, document: dict, crop: tuple[int, int, int, int], font_family: str) -> cairo.ImageSurface:
-    """Render the canonical edited pixels without the cost of PNG encoding for previews."""
+def _render_surface(source: cairo.ImageSurface, document: dict, crop: tuple[int, int, int, int], font_family: str,
+                    *, surface_factory=None) -> cairo.ImageSurface:
+    """Render canonical pixels; a preview may supply its own ARGB32 surface."""
     x, y, width, height = crop
-    output = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
-    ctx = cairo.Context(output)
-    ctx.set_source_surface(source, -x, -y)
-    ctx.paint()
-    ctx.save()
-    ctx.translate(-x, -y)
-    # Blur changes the screenshot itself and spotlights dim it, so both lie under every drawing.
-    for annotation in document["annotations"]:
-        if annotation["type"] == "blur":
-            _draw_blur(ctx, source, annotation)
-    spotlights = [annotation for annotation in document["annotations"] if annotation["type"] == "spotlight"]
-    if spotlights:
-        _draw_spotlights(ctx, spotlights, source.get_width(), source.get_height())
-    for annotation in document["annotations"]:
-        _draw_annotation(ctx, annotation, font_family)
-    ctx.restore()
-    output.flush()
-    return output
+    output = (cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height) if surface_factory is None
+              else surface_factory(width, height))
+    try:
+        ctx = cairo.Context(output)
+        if surface_factory is not None:
+            # External storage may be uninitialized. SOURCE replaces the
+            # full surface, including transparent pixels, before any overlay.
+            ctx.set_operator(cairo.OPERATOR_SOURCE)
+        ctx.set_source_surface(source, -x, -y)
+        ctx.paint()
+        if surface_factory is not None:
+            ctx.set_operator(cairo.OPERATOR_OVER)
+        ctx.save()
+        ctx.translate(-x, -y)
+        # Blur changes the screenshot itself and spotlights dim it, so both lie under every drawing.
+        for annotation in document["annotations"]:
+            if annotation["type"] == "blur":
+                _draw_blur(ctx, source, annotation)
+        spotlights = [annotation for annotation in document["annotations"] if annotation["type"] == "spotlight"]
+        if spotlights:
+            _draw_spotlights(ctx, spotlights, source.get_width(), source.get_height())
+        for annotation in document["annotations"]:
+            _draw_annotation(ctx, annotation, font_family)
+        ctx.restore()
+        output.flush()
+        return output
+    except BaseException:
+        output.finish()
+        raise
 
 def _render(source: cairo.ImageSurface, document: dict, crop: tuple[int, int, int, int], font_family: str) -> bytes:
     output = _render_surface(source, document, crop, font_family)
