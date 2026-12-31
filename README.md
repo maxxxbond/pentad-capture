@@ -57,10 +57,10 @@ run `pentad-capture /path/to/screenshot.png`. Remove the installed package with
 `sudo pacman -R pentad-capture`.
 
 On supported Wayland compositors, the package installs `grim` and `slurp` for
-native capture and `zbar` for local QR decoding. For the desktop chooser, use the matching installed and configured
+native capture. Both the Qt and experimental iced editors use the compatible separate Pentad Tools QR decoder (ZBar must be available to Tools). For the desktop chooser, use the matching installed and configured
 XDG Desktop Portal backend for your desktop (do not install conflicting
-backends indiscriminately). The optional OCR feature uses the separate
-[Pentad Tools](https://github.com/maxxxbond/pentad-tools) app and Tesseract.
+backends indiscriminately). The optional OCR and QR features use the separate
+[Pentad Tools](https://github.com/maxxxbond/pentad-tools) app, Tesseract for OCR and ZBar for QR. QR is enabled only when Tools advertises the version-1 structured `qrOnly` operation; install a reviewed compatible release and relaunch. No runtime download or fallback scan.
 
 ### Debian and Ubuntu
 

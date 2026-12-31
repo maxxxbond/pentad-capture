@@ -11,6 +11,8 @@ pub struct ToolCapabilities {
 #[derive(Clone, PartialEq, Eq)]
 pub struct QrCode {
     pub text: String,
+    /// Raw binary payload is presented as explicitly labeled Base64, not decoded text.
+    pub binary: bool,
     /// Half-open coordinates of a verified polygon's bounding box in edited-image pixels.
     pub bounds: Option<PixelRect>,
 }
@@ -19,6 +21,7 @@ impl std::fmt::Debug for QrCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("QrCode")
             .field("text_bytes", &self.text.len())
+            .field("binary", &self.binary)
             .field("bounds", &self.bounds)
             .finish_non_exhaustive()
     }
@@ -108,10 +111,11 @@ mod linux {
     const MAX_LIST: usize = 512 * 1024;
     const MAX_QR_TEXT: usize = 8192;
     const MAX_QR_CODES: usize = 64;
+    const MAX_QR_TOTAL: usize = 128 * 1024;
     const MAX_OCR_TEXT: usize = 256 * 1024;
     const BAD_QR: &str = "Invalid QR decoder result";
     const BAD_OCR: &str = "The OCR tool did not return valid text";
-    const NO_QR: &str = "QR scanning is unavailable. Install ZBar (zbarimg).";
+    const NO_QR: &str = "QR scanning requires compatible Pentad Tools with local ZBar.";
     const NO_OCR: &str = "OCR requires compatible Pentad Tools with local Tesseract.";
 
     // In a sandbox, do not invoke host tools or construct flatpak-spawn --host commands. No
@@ -284,117 +288,99 @@ mod linux {
         .await
         .map_err(|_| "The edited image helper stopped".to_owned())?
     }
-    fn bounds_from_points(raw: &str, width: u32, height: u32) -> Option<PixelRect> {
-        let mut minx = i32::MAX;
-        let mut maxx = i32::MIN;
-        let mut miny = i32::MAX;
-        let mut maxy = i32::MIN;
-        let mut count = 0;
-        for p in raw.split_ascii_whitespace() {
-            count += 1;
-            if count > 128 {
-                return None;
-            }
-            let (x, y) = p.split_once(',')?;
-            let coord = |s: &str| -> Option<i32> {
-                if s.len() > 7 {
-                    return None;
-                }
-                s.parse::<i32>().ok()
-            };
-            let (x, y) = (coord(x)?, coord(y)?);
-            if x < 0 || y < 0 || x > width as i32 || y > height as i32 {
-                return None;
-            }
-            minx = minx.min(x);
-            maxx = maxx.max(x);
-            miny = miny.min(y);
-            maxy = maxy.max(y);
-        }
-        if count < 3 || minx >= maxx || miny >= maxy {
+    fn checked_bounds(raw: &serde_json::Value, width: u32, height: u32) -> Option<PixelRect> {
+        let values = raw.as_array()?;
+        let [x1, y1, x2, y2] = values.as_slice() else {
+            return None;
+        };
+        let coordinate = |v: &serde_json::Value| -> Option<u32> { u32::try_from(v.as_u64()?).ok() };
+        let (x1, y1, x2, y2) = (
+            coordinate(x1)?,
+            coordinate(y1)?,
+            coordinate(x2)?,
+            coordinate(y2)?,
+        );
+        if x1 >= x2 || y1 >= y2 || x2 > width || y2 > height {
             return None;
         }
         Some(PixelRect {
-            x: minx as u32,
-            y: miny as u32,
-            width: (maxx - minx) as u32,
-            height: (maxy - miny) as u32,
+            x: x1,
+            y: y1,
+            width: x2 - x1,
+            height: y2 - y1,
         })
     }
-    fn parse_qr_xml(raw: &[u8], width: u32, height: u32) -> Result<Vec<QrCode>, String> {
-        if raw.len() > MAX_REPLY {
+    fn parse_qr_result(
+        status: Option<i32>,
+        raw: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<QrCode>, String> {
+        if raw.len() > MAX_REPLY || status != Some(0) {
+            return Err("The local QR tool failed".into());
+        }
+        let result: serde_json::Value =
+            serde_json::from_slice(raw).map_err(|_| BAD_QR.to_owned())?;
+        if result.get("ok").and_then(|v| v.as_bool()) != Some(true)
+            || result.get("cancelled").and_then(|v| v.as_bool()) == Some(true)
+            || !result
+                .get("outputs")
+                .and_then(|v| v.as_array())
+                .is_some_and(|v| v.is_empty())
+        {
             return Err(BAD_QR.into());
         }
-        let text = std::str::from_utf8(raw).map_err(|_| BAD_QR.to_owned())?;
-        let parsed = roxmltree::Document::parse_with_options(
-            text,
-            roxmltree::ParsingOptions {
-                allow_dtd: false,
-                nodes_limit: 65536,
-                ..Default::default()
-            },
-        )
-        .map_err(|_| BAD_QR.to_owned())?;
-        if parsed.root_element().tag_name().name() != "barcodes" {
+        match result.get("truncated").and_then(|v| v.as_bool()) {
+            Some(true) => return Err("Too many codes to verify; scan a smaller region".into()),
+            Some(false) => (),
+            None => return Err(BAD_QR.into()),
+        }
+        let codes = result
+            .get("codes")
+            .and_then(|v| v.as_array())
+            .ok_or(BAD_QR)?;
+        if codes.len() > MAX_QR_CODES {
             return Err(BAD_QR.into());
         }
-        let mut result = Vec::new();
-        for symbol in parsed.descendants().filter(|n| {
-            n.is_element()
-                && n.tag_name().name() == "symbol"
-                && n.attribute("type") == Some("QR-Code")
-        }) {
-            let mut datums = symbol
-                .children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "data");
-            let Some(data) = datums.next() else {
-                continue;
-            };
-            if datums.next().is_some() || data.children().any(|n| n.is_element()) {
-                continue;
-            }
-            let raw_content: String = data
-                .children()
-                .filter_map(|n| n.text().filter(|_| n.is_text()))
-                .collect();
-            let content = if data.attribute("format") == Some("base64") {
-                let base64: Vec<u8> = raw_content
-                    .bytes()
-                    .filter(|b| !b.is_ascii_whitespace())
-                    .collect();
-                match STANDARD
-                    .decode(base64)
-                    .ok()
-                    .and_then(|b| String::from_utf8(b).ok())
-                {
-                    Some(s) => s,
-                    None => continue,
-                }
-            } else if matches!(data.attribute("format"), None | Some("text")) {
-                raw_content
-            } else {
-                continue;
-            };
-            if content.is_empty()
-                || content.len() > MAX_QR_TEXT * 4
-                || content.chars().count() > MAX_QR_TEXT
+        let mut total = 0;
+        let mut parsed = Vec::with_capacity(codes.len());
+        for entry in codes {
+            if entry.get("type").and_then(|v| v.as_str()) != Some("QR-Code")
+                || entry.get("inputIndex").and_then(|v| v.as_u64()) != Some(0)
             {
-                continue;
+                return Err(BAD_QR.into());
             }
-            let bounds = symbol
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "polygon")
-                .and_then(|n| n.attribute("points"))
-                .and_then(|p| bounds_from_points(p, width, height));
-            result.push(QrCode {
-                text: content,
+            let (text, binary, bytes) = match entry.get("text") {
+                Some(serde_json::Value::String(value)) => (value.to_owned(), false, value.len()),
+                Some(serde_json::Value::Null)
+                    if entry.get("encoding").and_then(|v| v.as_str()) == Some("base64") =>
+                {
+                    let data = entry
+                        .get("dataBase64")
+                        .and_then(|v| v.as_str())
+                        .ok_or(BAD_QR)?;
+                    if data.len() > 4 * (MAX_QR_TEXT + 2) / 3 {
+                        return Err(BAD_QR.into());
+                    }
+                    let decoded = STANDARD.decode(data).map_err(|_| BAD_QR.to_owned())?;
+                    (data.to_owned(), true, decoded.len())
+                }
+                _ => return Err(BAD_QR.into()),
+            };
+            if bytes > MAX_QR_TEXT || bytes > MAX_QR_TOTAL - total {
+                return Err(BAD_QR.into());
+            }
+            total += bytes;
+            let bounds = entry
+                .get("bounds")
+                .and_then(|value| checked_bounds(value, width, height));
+            parsed.push(QrCode {
+                text,
+                binary,
                 bounds,
             });
-            if result.len() >= MAX_QR_CODES {
-                break;
-            }
         }
-        Ok(result)
+        Ok(parsed)
     }
     #[cfg(test)]
     async fn decode_with(document: Document, decoder: &Path) -> Result<Vec<QrCode>, String> {
@@ -402,67 +388,81 @@ mod linux {
     }
     async fn decode_inner(
         document: Document,
-        decoder: &Path,
+        exe: &Path,
         lease: Option<LocalRenderLease>,
     ) -> Result<Vec<QrCode>, String> {
+        if !check_tools(exe).await.qr {
+            return Err(NO_QR.into());
+        }
         let s = snapshot(document, lease).await?;
-        let args = [
-            "--quiet",
-            "--nodbus",
-            "--xml",
-            "--set",
-            "*.enable=0",
-            "--set",
-            "qrcode.enable=1",
-        ];
-        let mut args: Vec<_> = args.iter().map(std::ffi::OsStr::new).collect();
-        args.push(s.path.as_os_str());
-        let (code, bytes) = runner(
-            decoder,
-            &args,
+        let uri = url::Url::from_file_path(&s.path)
+            .map_err(|_| "The edited image has no valid local path")?;
+        let payload = serde_json::to_vec(&serde_json::json!({"operation":"image.barcode","inputs":[uri.as_str()],"options":{"qrOnly":true}})).map_err(|_| "Could not prepare the QR request")?;
+        let (status, bytes) = runner(
+            exe,
+            &[
+                std::ffi::OsStr::new("run"),
+                std::ffi::OsStr::new("--protocol"),
+                std::ffi::OsStr::new("1"),
+            ],
             s.dir.path(),
-            None,
+            Some(payload),
             MAX_REPLY,
-            Duration::from_secs(30),
+            Duration::from_secs(65),
         )
         .await?;
-        match code {
-            Some(0) => parse_qr_xml(&bytes, s.width, s.height),
-            Some(4) => Ok(Vec::new()),
-            _ => Err("The local QR decoder failed".into()),
-        }
+        parse_qr_result(status, &bytes, s.width, s.height)
     }
-    fn compatible_list(bytes: &[u8]) -> bool {
+    fn compatible_list(bytes: &[u8]) -> ToolCapabilities {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-            return false;
+            return ToolCapabilities::default();
         };
         if value.get("protocol").and_then(|v| v.as_u64()) != Some(1) {
-            return false;
+            return ToolCapabilities::default();
         }
-        value
-            .get("operations")
-            .and_then(|v| v.as_array())
-            .is_some_and(|ops| {
-                let mut matches = ops
-                    .iter()
-                    .filter(|o| o.get("id").and_then(|v| v.as_str()) == Some("image.ocr"));
-                let available = matches.next().is_some_and(|o| {
-                    o.get("missing")
+        let Some(ops) = value.get("operations").and_then(|v| v.as_array()) else {
+            return ToolCapabilities::default();
+        };
+        let available = |id: &str, qr: bool| {
+            let mut matching = ops
+                .iter()
+                .filter(|o| o.get("id").and_then(|v| v.as_str()) == Some(id));
+            let eligible = matching.next().is_some_and(|o| {
+                let base = o
+                    .get("missing")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|v| v.is_empty())
+                    && o.get("minimum")
+                        .and_then(|v| v.as_u64())
+                        .is_some_and(|n| n <= 1)
+                    && o.get("maximum")
+                        .and_then(|v| v.as_u64())
+                        .is_some_and(|n| n >= 1);
+                if !qr {
+                    return base;
+                }
+                base && o.get("readOnly").and_then(|v| v.as_bool()) == Some(true)
+                    && o.get("optionFields")
                         .and_then(|v| v.as_array())
-                        .is_some_and(|missing| missing.is_empty())
-                        && o.get("minimum")
-                            .and_then(|v| v.as_u64())
-                            .is_some_and(|n| n <= 1)
-                        && o.get("maximum")
-                            .and_then(|v| v.as_u64())
-                            .is_some_and(|n| n >= 1)
-                });
-                available && matches.next().is_none()
-            })
+                        .is_some_and(|fields| {
+                            let mut matches = fields
+                                .iter()
+                                .filter(|f| f.get("id").and_then(|v| v.as_str()) == Some("qrOnly"));
+                            matches.next().is_some_and(|f| {
+                                f.get("kind").and_then(|v| v.as_str()) == Some("boolean")
+                            }) && matches.next().is_none()
+                        })
+            });
+            eligible && matching.next().is_none()
+        };
+        ToolCapabilities {
+            qr: available("image.barcode", true),
+            ocr: available("image.ocr", false),
+        }
     }
-    async fn check_ocr(exe: &Path) -> bool {
+    async fn check_tools(exe: &Path) -> ToolCapabilities {
         let Ok(dir) = private_dir() else {
-            return false;
+            return ToolCapabilities::default();
         };
         match runner(
             exe,
@@ -475,8 +475,12 @@ mod linux {
         .await
         {
             Ok((Some(0), bytes)) => compatible_list(&bytes),
-            _ => false,
+            _ => ToolCapabilities::default(),
         }
+    }
+    #[cfg(test)]
+    async fn check_ocr(exe: &Path) -> bool {
+        check_tools(exe).await.ocr
     }
     fn ocr_text(code: Option<i32>, raw: &[u8]) -> Result<String, String> {
         if raw.len() > MAX_REPLY || code != Some(0) {
@@ -504,7 +508,7 @@ mod linux {
         exe: &Path,
         lease: Option<LocalRenderLease>,
     ) -> Result<String, String> {
-        if !check_ocr(exe).await {
+        if !check_tools(exe).await.ocr {
             return Err(NO_OCR.into());
         }
         let s = snapshot(document, lease).await?;
@@ -530,18 +534,15 @@ mod linux {
         ocr_text(status, &bytes)
     }
     pub async fn tool_capabilities() -> ToolCapabilities {
-        ToolCapabilities {
-            qr: helper("zbarimg").is_some(),
-            ocr: match helper("pentad-tools") {
-                Some(exe) => check_ocr(&exe).await,
-                None => false,
-            },
+        match helper("pentad-tools") {
+            Some(exe) => check_tools(&exe).await,
+            None => ToolCapabilities::default(),
         }
     }
     pub async fn scan_qr(document: Document) -> Result<Vec<QrCode>, String> {
         decode_inner(
             document,
-            &helper("zbarimg").ok_or(NO_QR)?,
+            &helper("pentad-tools").ok_or(NO_QR)?,
             Some(local_render_lease()?),
         )
         .await

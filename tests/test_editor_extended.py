@@ -1,5 +1,6 @@
 """Standalone editor interaction and pixel parity, plus opt-in actual QR decoder."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import QApplication,QPushButton,QPlainTextEdit
 from pentad_capture.gui import Window
 from pentad_capture.model import Document
 from pentad_capture.editor_widgets import preview_image
-from pentad_capture.qr import parse_qr_xml,decode
+from pentad_capture.tools_client import qr_request, qr_codes
 
 
 class ExtendedEditorTest(unittest.TestCase):
@@ -125,9 +126,11 @@ class ExtendedEditorTest(unittest.TestCase):
 
     def test_missing_qr_is_explicit_and_never_starts_job(self):
         self.app.clipboard().setText('unchanged')
-        with patch('pentad_capture.gui.shutil.which',return_value=None):
-            QTest.mouseClick(self.w.qr_btn,Qt.MouseButton.LeftButton)
-        self.assertIn('Install ZBar',self.w.status.text())
+        self.w.qr_cli=None
+        self.w.refresh_buttons()
+        self.assertFalse(self.w.qr_btn.isEnabled())
+        self.w.start_qr()
+        self.assertIn('Install compatible Pentad Tools',self.w.status.text())
         self.assertIsNone(self.w.job_temp)
         self.assertEqual(self.app.clipboard().text(),'unchanged')
 
@@ -147,8 +150,22 @@ class ExtendedEditorTest(unittest.TestCase):
         self.click_tool('brush');self.path((30,30),(45,45))
         self.assertFalse(self.w.canvas.qr_bounds)
 
-    @unittest.skipUnless(shutil.which('zbarimg') and shutil.which('qrencode'),'Optional ZBar/qrencode integration')
+    def test_binary_qr_copy_is_explicit_and_labeled(self):
+        self.app.clipboard().setText('unchanged')
+        dialog=self.w.qr_result([{'text':None,'dataBase64':'AP+A','bounds':None}])
+        self.addCleanup(dialog.close)
+        self.assertEqual(dialog.findChild(QPlainTextEdit).toPlainText(),'AP+A')
+        self.assertEqual(self.app.clipboard().text(),'unchanged')
+        QTest.mouseClick(next(b for b in dialog.findChildren(QPushButton) if b.text()=='Copy Base64 payload'),Qt.MouseButton.LeftButton)
+        self.assertEqual(self.app.clipboard().text(),'AP+A')
+
+    @unittest.skipUnless(os.environ.get('PENTAD_CAPTURE_QR_TEST') == '1' or (shutil.which('zbarimg') and shutil.which('qrencode')), 'Optional ZBar/qrencode integration')
     def test_real_qr_job_scans_edited_crop_and_never_auto_copies(self):
+        required = os.environ.get('PENTAD_CAPTURE_QR_TEST') == '1'
+        if required:
+            self.assertTrue(shutil.which('zbarimg'), 'Required ZBar decoder missing')
+            self.assertTrue(shutil.which('qrencode'), 'Required QR fixture encoder missing')
+            self.assertTrue(self.w.qr_cli, 'Pinned compatible Tools QR owner is not advertised')
         # Two actual decodable symbols, plus a decorative square. Crop one symbol out.
         for name,value in [('one','https://example.test/public'),('two','NEVER DECODE OUTSIDE CROP')]:
             subprocess.run(['qrencode','-s','6','-o',str(self.directory/(name+'.png')),value],check=True)
@@ -160,7 +177,10 @@ class ExtendedEditorTest(unittest.TestCase):
         cr.set_source_rgb(0,0,0);cr.rectangle(260,30,35,35);cr.fill()
         picture=self.directory/'codes.png'
         surface.write_to_png(str(picture));surface.finish()
-        self.assertEqual({code['text'] for code in decode(picture)},{'https://example.test/public','NEVER DECODE OUTSIDE CROP'})
+        if not self.w.qr_cli:
+            self.skipTest('Compatible Tools QR owner is not installed')
+        decoded=subprocess.run([self.w.qr_cli,'run','--protocol','1'],input=qr_request(picture),capture_output=True,timeout=10,check=True)
+        self.assertEqual({code['text'] for code in qr_codes(json.loads(decoded.stdout))},{'https://example.test/public','NEVER DECODE OUTSIDE CROP'})
         self.assertTrue(self.w.load_path(picture))
         self.click_tool('crop')
         self.path((0,0),(300,296))
@@ -183,20 +203,6 @@ class ExtendedEditorTest(unittest.TestCase):
 
 
 class QRParserTest(unittest.TestCase):
-    def test_decoded_qr_only_and_bounds(self):
-        raw=b'''<barcodes xmlns="urn:fixture"><source><index>
-            <symbol type="EAN-13"><data><![CDATA[123456789]]></data></symbol>
-            <symbol type="QR-Code"><polygon points="+3,+5 +8,+5 +8,+9 +3,+9"/><data><![CDATA[https://example.test/]]></data></symbol>
-            <symbol type="QR-Code"><polygon points="garbage"/><data format="base64"><![CDATA[SGVsbG8=]]></data></symbol>
-            <symbol type="QR-Code"><polygon points="1,1 9,1 1,9"/><data><![CDATA[https://example.test/]]></data></symbol>
-            </index></source></barcodes>'''
-        self.assertEqual(parse_qr_xml(raw),[
-            {'text':'https://example.test/','bounds':[3,5,8,9]},
-            {'text':'Hello','bounds':None},
-            {'text':'https://example.test/','bounds':[1,1,9,9]}])
-        with self.assertRaises(ValueError):
-            parse_qr_xml(b'<!DOCTYPE barcodes [<!ENTITY x "no">]><barcodes/>')
-
     def test_translucent_document_preview_exact_pixel_parity(self):
         with tempfile.TemporaryDirectory() as d:
             png=Path(d)/'alpha.png'

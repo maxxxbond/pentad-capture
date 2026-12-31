@@ -23,24 +23,19 @@ fn script(dir: &TempDir, name: &str, body: &str) -> PathBuf {
     p
 }
 fn fixture_tools_list() -> &'static str {
-    r#"{"protocol":1,"operations":[{"id":"image.ocr","missing":[],"minimum":1,"maximum":20}]}"#
+    r#"{"protocol":1,"operations":[{"id":"image.ocr","missing":[],"minimum":1,"maximum":20},{"id":"image.barcode","missing":[],"minimum":1,"maximum":20,"readOnly":true,"optionFields":[{"id":"qrOnly","kind":"boolean"}]}]}"#
 }
 
 #[test]
-fn qr_xml_keeps_only_valid_text_and_polygon_and_never_renders_bidi_invisibly() {
-    let raw=br#"<barcodes xmlns="urn:test"><source><index>
-      <symbol type="EAN-13"><data>01234</data></symbol>
-      <symbol type="QR-Code"><polygon points="+1,1 9,1 9,9 1,9"/><data><![CDATA[https://example.test/a?b]]></data></symbol>
-      <symbol type="QR-Code"><data format="base64">SGVsbG8=</data><polygon points="-1,2 9,1 9,9 1,9"/></symbol>
-      <symbol type="QR-Code"><data format="base64">/w==</data></symbol>
-      <symbol type="QR-Code"><data format="base64">###</data></symbol>
-      <symbol type="QR-Code"><polygon points="0,2 8,2 8,12"/><data>outside</data></symbol>
-      <symbol type="QR-Code"><data>part<a>spoof</a></data></symbol>
-      <symbol type="QR-Code"><data>A&#x202e;B&#x200d;C</data></symbol>
-      <symbol type="QR-Code"><data>https://example.test/a?b</data></symbol>
-    </index></source></barcodes>"#;
-    let codes = parse_qr_xml(raw, 10, 10).unwrap();
-    assert_eq!(codes.len(), 5);
+fn structured_qr_keeps_exact_payload_and_checked_bounds() {
+    let raw = serde_json::json!({"ok":true,"outputs":[],"truncated":false,"codes":[
+        {"type":"QR-Code","inputIndex":0,"bounds":[1,1,9,9],"text":"  A\r\nB\tПривіт 🌍  "},
+        {"type":"QR-Code","inputIndex":0,"bounds":[-1,2,9,9],"text":"A\u{202e}B\u{200d}C"},
+        {"type":"QR-Code","inputIndex":0,"bounds":[0,2,8,12],"text":null,"encoding":"base64","dataBase64":"AP+A"}
+    ]});
+    let encoded = serde_json::to_vec(&raw).unwrap();
+    let codes = parse_qr_result(Some(0), &encoded, 10, 10).unwrap();
+    assert_eq!(codes.len(), 3);
     assert_eq!(
         codes[0].bounds,
         Some(PixelRect {
@@ -50,39 +45,56 @@ fn qr_xml_keeps_only_valid_text_and_polygon_and_never_renders_bidi_invisibly() {
             height: 8
         })
     );
-    assert_eq!(codes[1].text, "Hello");
+    assert_eq!(codes[0].text, "  A\r\nB\tПривіт 🌍  ");
+    assert!(!codes[0].binary);
     assert_eq!(codes[1].bounds, None);
+    assert_eq!(codes[1].display_text(), "A\\u{202e}B\\u{200d}C");
     assert_eq!(codes[2].bounds, None);
-    assert_eq!(codes[3].display_text(), "A\\u{202e}B\\u{200d}C");
-    assert_eq!(codes[4].text, codes[0].text);
-    assert!(!format!("{:?}", codes).contains("example.test"));
-    assert!(
-        parse_qr_xml(
-            b"<!DOCTYPE barcodes [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><barcodes/>",
-            1,
-            1
-        )
-        .is_err()
-    );
-    assert!(parse_qr_xml(b"<barcodes><bad></barcodes>", 1, 1).is_err());
-    let giant = format!(
-        "<barcodes><symbol type=\"QR-Code\"><data>{}</data></symbol></barcodes>",
-        "x".repeat(MAX_QR_TEXT + 1)
-    );
-    assert!(parse_qr_xml(giant.as_bytes(), 1, 1).unwrap().is_empty());
-    let many = format!(
-        "<barcodes>{}</barcodes>",
-        "<symbol type=\"QR-Code\"><data>x</data></symbol>".repeat(MAX_QR_CODES + 2)
-    );
-    assert_eq!(
-        parse_qr_xml(many.as_bytes(), 1, 1).unwrap().len(),
-        MAX_QR_CODES
-    );
+    assert!(codes[2].binary);
+    assert_eq!(codes[2].text, "AP+A");
+    assert!(!format!("{:?}", codes).contains("Привіт"));
+    for (field, value) in [
+        ("type", serde_json::json!("EAN-13")),
+        ("inputIndex", serde_json::json!(1)),
+        ("text", serde_json::json!("x".repeat(MAX_QR_TEXT + 1))),
+    ] {
+        let mut bad = raw.clone();
+        bad["codes"][0][field] = value;
+        assert!(parse_qr_result(Some(0), &serde_json::to_vec(&bad).unwrap(), 10, 10).is_err());
+    }
+    let mut bad = raw.clone();
+    bad["codes"][2]["dataBase64"] = serde_json::json!("###");
+    assert!(parse_qr_result(Some(0), &serde_json::to_vec(&bad).unwrap(), 10, 10).is_err());
+    let mut bad = raw.clone();
+    bad["truncated"] = serde_json::json!(true);
+    assert!(parse_qr_result(Some(0), &serde_json::to_vec(&bad).unwrap(), 10, 10).is_err());
+    let mut bad = raw.clone();
+    bad["outputs"] = serde_json::json!([{"uri":"file:///unexpected"}]);
+    assert!(parse_qr_result(Some(0), &serde_json::to_vec(&bad).unwrap(), 10, 10).is_err());
+    assert!(parse_qr_result(Some(1), &encoded, 10, 10).is_err());
+    assert!(parse_qr_result(Some(0), b"<barcodes/>", 10, 10).is_err());
+    let mut bad = raw.clone();
+    bad["codes"] = serde_json::Value::Array(vec![raw["codes"][0].clone(); MAX_QR_CODES + 1]);
+    assert!(parse_qr_result(Some(0), &serde_json::to_vec(&bad).unwrap(), 10, 10).is_err());
 }
 
 #[test]
 fn ocr_discovery_and_results_fail_closed() {
-    assert!(compatible_list(fixture_tools_list().as_bytes()));
+    assert_eq!(
+        compatible_list(fixture_tools_list().as_bytes()),
+        ToolCapabilities {
+            qr: true,
+            ocr: true
+        }
+    );
+    let old = br#"{"protocol":1,"operations":[{"id":"image.ocr","missing":[],"minimum":1,"maximum":20},{"id":"image.barcode","missing":[],"minimum":1,"maximum":20}]}"#;
+    assert_eq!(
+        compatible_list(old),
+        ToolCapabilities {
+            qr: false,
+            ocr: true
+        }
+    );
     for invalid in [
         r#"{"protocol":2,"operations":[{"id":"image.ocr","missing":[],"minimum":1,"maximum":20}]}"#,
         r#"{"protocol":1,"operations":[{"id":"image.ocr","missing":["tesseract"],"minimum":1,"maximum":20}]}"#,
@@ -90,7 +102,7 @@ fn ocr_discovery_and_results_fail_closed() {
         r#"{"protocol":1,"operations":[{"id":"image.ocr","missing":[],"minimum":2,"maximum":20}]}"#,
         r#"{"protocol":1,"operations":[{"id":"image.ocr","missing":[],"minimum":1,"maximum":20},{"id":"image.ocr","missing":[],"minimum":1,"maximum":20}]}"#,
     ] {
-        assert!(!compatible_list(invalid.as_bytes()));
+        assert!(!compatible_list(invalid.as_bytes()).ocr);
     }
     assert_eq!(
         ocr_text(Some(0), br#"{"ok":true,"text":"some text"}"#).unwrap(),
@@ -107,18 +119,23 @@ async fn qr_only_passes_private_rendered_snapshot_and_cleans_up() {
     let dir = private_dir().unwrap();
     let copied = dir.path().join("received.png");
     let snapshot_path = dir.path().join("used.txt");
+    let request = dir.path().join("request.json");
     let script = script(
         &dir,
-        "mock-zbar",
+        "mock-tools-qr",
         &format!(
             r#"
-[ "$#" = 8 ] && [ "$1" = --quiet ] && [ "$2" = --nodbus ] && [ "$3" = --xml ] && [ "$4" = --set ] && [ "$5" = '*.enable=0' ] && [ "$6" = --set ] && [ "$7" = qrcode.enable=1 ]
-[ "$(stat -c '%a' "$8")" = 600 ]
-[ "$(stat -c '%a' "${{8%/*}}")" = 700 ]
-cp -- "$8" '{}'
-printf '%s' "$8" > '{}'
-printf '%s' '<barcodes><symbol type="QR-Code"><data>locally decoded</data><polygon points="0,0 1,0 1,1 0,1"/></symbol></barcodes>'
+if [ "$#" = 1 ] && [ "$1" = list ]; then printf '%s' '{}'; exit 0; fi
+[ "$#" = 3 ] && [ "$1" = run ] && [ "$2" = --protocol ] && [ "$3" = 1 ]
+cat > '{}'
+[ "$(stat -c '%a' edited.png)" = 600 ]
+[ "$(stat -c '%a' .)" = 700 ]
+cp edited.png '{}'
+printf '%s' "$PWD/edited.png" > '{}'
+printf '%s' '{{"ok":true,"outputs":[],"truncated":false,"codes":[{{"type":"QR-Code","inputIndex":0,"text":"locally decoded","bounds":[0,0,1,1]}}]}}'
 "#,
+            fixture_tools_list(),
+            request.display(),
             copied.display(),
             snapshot_path.display()
         ),
@@ -135,9 +152,14 @@ printf '%s' '<barcodes><symbol type="QR-Code"><data>locally decoded</data><polyg
     let path = PathBuf::from(fs::read_to_string(snapshot_path).unwrap());
     assert!(!path.exists());
     assert!(!path.parent().unwrap().exists());
-    fs::write(&script, "#!/bin/sh\nexit 4\n").unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+    assert_eq!(
+        payload,
+        serde_json::json!({"operation":"image.barcode","inputs":[url::Url::from_file_path(&path).unwrap().as_str()],"options":{"qrOnly":true}})
+    );
+    fs::write(&script,format!("#!/bin/sh\nif [ \"$1\" = list ]; then printf '%s' '{}';exit 0;fi\ncat >/dev/null\nprintf '%s' '{{\"ok\":true,\"outputs\":[],\"truncated\":false,\"codes\":[]}}'\n",fixture_tools_list())).unwrap();
     assert!(decode_with(fixture(), &script).await.unwrap().is_empty());
-    fs::write(&script, "#!/bin/sh\nprintf '<barcodes/>';exit 1\n").unwrap();
+    fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
     assert!(decode_with(fixture(), &script).await.is_err());
 }
 
@@ -264,16 +286,16 @@ async fn real_ocr_edited_fixture() {
     assert!(!text.contains("PRIVATE"));
 }
 
-/// Opt-in real ZBar decoder; synthetic two-code image, one outside crop and one real QR.
+/// Opt-in real shared Tools decoder; synthetic two-code image, one outside crop and one real QR.
 #[tokio::test]
-#[ignore = "requires ZBar and qrencode"]
+#[ignore = "requires compatible Pentad Tools with ZBar and qrencode"]
 async fn real_qr_edited_fixture() {
-    let decoder = helper("zbarimg").expect("ZBar not installed");
+    let decoder = helper("pentad-tools").expect("Pentad Tools not installed");
     let encoder = helper("qrencode").expect("qrencode not installed");
     let dir = private_dir().unwrap();
     let mut codes = Vec::new();
     for (name, payload) in [
-        ("left.png", "https://example.test/public"),
+        ("left.png", "  Привіт 🌍\r\nnext  "),
         ("right.png", "NEVER DECODE OUTSIDE CROP"),
     ] {
         let path = dir.path().join(name);
@@ -308,6 +330,6 @@ async fn real_qr_edited_fixture() {
     });
     let result = decode_with(d, &decoder).await.unwrap();
     assert_eq!(result.len(), 1);
-    assert_eq!(result[0].text, "https://example.test/public");
+    assert_eq!(result[0].text, "  Привіт 🌍\r\nnext  ");
     assert!(result[0].bounds.is_some());
 }

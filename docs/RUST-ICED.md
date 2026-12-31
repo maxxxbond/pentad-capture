@@ -104,7 +104,7 @@ prior dock; editor shortcuts cannot modify or export behind the capture menu.
   grim/slurp modes only when their prerequisites are detected. Failures,
   cancellations and denials are not silently retried by a different backend.
   The editor remains usable with existing PNGs when capture is unavailable.
-  Optional ZBar QR scan and compatible Pentad Tools/Tesseract OCR consume only
+  Optional compatible Pentad Tools QR (ZBar) and OCR (Tesseract) consume only
   a private temporary edited image, on explicit request. Results are not opened
   or copied automatically. Pin is a bounded immutable edited snapshot in a
   separate native window; always-on-top depends on the compositor.

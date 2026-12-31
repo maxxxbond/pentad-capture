@@ -2004,10 +2004,12 @@ fn image_actions_require_capabilities_and_explicit_service_dispatch() {
         vec![
             QrCode {
                 text: "https://example.invalid/never-open".into(),
+                binary: false,
                 bounds: None,
             },
             QrCode {
-                text: "second synthetic code".into(),
+                text: "AP+A".into(),
+                binary: true,
                 bounds: None,
             },
         ],
@@ -2032,12 +2034,20 @@ fn image_actions_require_capabilities_and_explicit_service_dispatch() {
     for m in messages {
         drop(e.update(m));
     }
+    assert!(e.services.selected_binary());
+    assert!(!e.services.working());
     let mut view = Screen::new(&e);
+    let panel = view.bounds("capture-service-result".into());
+    assert!(panel.contains(view.bounds("capture-service-copy".into()).center()));
     write_if_requested(
         &view.frame(&Theme::Dark, 1.),
         "capture-iced-qr-result-fixture",
     );
     drop(view);
+    control(&mut e, "capture-service-copy");
+    assert!(e.services.working()); // only dispatch; no real clipboard access
+    drop(e.update(Message::Service(ServiceMessage::TextCopied(ticket, Ok(())))));
+    assert!(!e.services.working());
     control(&mut e, "capture-service-close");
     assert!(!e.services.modal());
 

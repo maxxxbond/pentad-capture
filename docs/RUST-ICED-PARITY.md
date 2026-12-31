@@ -37,7 +37,7 @@ Reference: `quickshell/features/screenshot/ScreenshotToolbar.qml`,
 ## Standalone Qt reference
 
 Reference: `src/pentad_capture/model.py`, `gui.py`, `editor_widgets.py`,
-`engine/pentad_screenshot.py`, `qr.py`, `native_capture.py`, `portal.py`.
+`engine/pentad_screenshot.py`, `tools_client.py`, `native_capture.py`, `portal.py`.
 
 - Local QR scan of the edited image (capability-dependent), decoded payload and
   bounds; do not auto-open links or automatically copy the decoded result.

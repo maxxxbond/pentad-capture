@@ -127,6 +127,9 @@ impl Services {
             .is_some_and(|w| w.ticket == ticket && w.action == action)
             && self.ticket == ticket
     }
+    pub(super) fn selected_binary(&self) -> bool {
+        matches!(self.result.as_ref(), Some(ResultPanel::Qr(q)) if q.codes.get(self.selected).is_some_and(|c| c.binary))
+    }
     fn text(&self) -> Option<&str> {
         match self.result.as_ref()? {
             ResultPanel::Qr(r) => r.codes.get(self.selected).map(|c| c.text.as_str()),
@@ -304,7 +307,12 @@ pub(super) fn update(e: &mut Editor, event: ServiceMessage) -> Task<Message> {
         }
         M::TextCopied(t, r) if e.services.copying && e.services.ticket == t => {
             e.services.copying = false;
-            e.services.receipt = Some(r.map(|_| "Copied text".into()).unwrap_or_else(|e| e));
+            let copied = if e.services.selected_binary() {
+                "Copied Base64 payload"
+            } else {
+                "Copied text"
+            };
+            e.services.receipt = Some(r.map(|_| copied.into()).unwrap_or_else(|e| e));
         }
         M::PinDone(t, r) if e.services.accepts(t, ServiceAction::Pin) => {
             e.services.work = None;
@@ -394,7 +402,7 @@ pub(super) fn menu_items(e: &Editor) -> Vec<Element<'_, Message>> {
                     if e.services.allowed(a) {
                         "Scan QR codes from the edited image"
                     } else {
-                        "Install local ZBar to scan QR codes"
+                        "Requires compatible Pentad Tools with ZBar"
                     },
                 ),
                 ServiceAction::Ocr => (
@@ -422,7 +430,7 @@ pub(super) fn menu_items(e: &Editor) -> Vec<Element<'_, Message>> {
 }
 fn word(title: &'static str, role: Role, message: Option<Message>) -> Element<'static, Message> {
     let id = match title {
-        "Copy text" | "Copying…" => "capture-service-copy",
+        "Copy text" | "Copy Base64 payload" | "Copying…" => "capture-service-copy",
         "Close" | "Cancel" => "capture-service-close",
         _ => "capture-pin-copy",
     };
@@ -532,25 +540,30 @@ pub(super) fn view(e: &Editor) -> Option<Element<'_, Message>> {
                         let enabled = !s.copying;
                         choices = choices.push(
                             container(
-                                button(text(format!("QR code {}", i + 1)).size(12))
-                                    .width(Length::Fill)
-                                    .height(28.)
-                                    .padding([5, 8])
-                                    .on_press_maybe(
-                                        enabled.then_some(msg(ServiceMessage::SelectQr(i))),
+                                button(
+                                    text(format!(
+                                        "QR code {}{}",
+                                        i + 1,
+                                        if q.codes[i].binary { " (binary)" } else { "" }
+                                    ))
+                                    .size(12),
+                                )
+                                .width(Length::Fill)
+                                .height(28.)
+                                .padding([5, 8])
+                                .on_press_maybe(enabled.then_some(msg(ServiceMessage::SelectQr(i))))
+                                .style(move |t, b| {
+                                    appearance::action_style(
+                                        t,
+                                        b,
+                                        if i == s.selected {
+                                            Role::Selected
+                                        } else {
+                                            Role::Plain
+                                        },
+                                        6.,
                                     )
-                                    .style(move |t, b| {
-                                        appearance::action_style(
-                                            t,
-                                            b,
-                                            if i == s.selected {
-                                                Role::Selected
-                                            } else {
-                                                Role::Plain
-                                            },
-                                            6.,
-                                        )
-                                    }),
+                                }),
                             )
                             .id(format!("capture-service-qr-{i}")),
                         );
@@ -575,8 +588,11 @@ pub(super) fn view(e: &Editor) -> Option<Element<'_, Message>> {
                 body = body.push(text("Recognized text").size(16).font(SEMIBOLD))
             }
         }
+        let binary = s.selected_binary();
         let shown = display_decoded_text(s.text().unwrap_or(""));
-        let label = if matches!(s.result.as_ref(), Some(ResultPanel::Qr(_))) {
+        let label = if binary {
+            "Binary QR payload · Base64, no automatic actions"
+        } else if matches!(s.result.as_ref(), Some(ResultPanel::Qr(_))) {
             "Decoded locally · No links opened automatically"
         } else {
             "Recognized locally from the edited image"
@@ -619,7 +635,13 @@ pub(super) fn view(e: &Editor) -> Option<Element<'_, Message>> {
                         (!s.copying).then_some(msg(ServiceMessage::Dismiss))
                     ),
                     word(
-                        if s.copying { "Copying…" } else { "Copy text" },
+                        if s.copying {
+                            "Copying…"
+                        } else if binary {
+                            "Copy Base64 payload"
+                        } else {
+                            "Copy text"
+                        },
                         Role::Primary,
                         (!s.copying).then_some(msg(ServiceMessage::CopyText))
                     )
