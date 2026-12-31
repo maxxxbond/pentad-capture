@@ -26,7 +26,7 @@ QT_QPA_PLATFORM=offscreen PENTAD_CAPTURE_REQUIRE_NATIVE_TEST=1 python -m unittes
 QT_QPA_PLATFORM=offscreen PENTAD_CAPTURE_FAKE_BUS=1 dbus-run-session -- python -m unittest discover -s tests -p test_capture.py -v
 ```
 
-The OCR integration requires installed Pentad Tools with protocol 1 and Tesseract languages. QR integration requires `zbarimg` and `qrencode`. The native gate is only for a native wheel. See [packaging](PACKAGING.md) for clean install checks.
+The OCR integration requires installed Pentad Tools with protocol 1 and Tesseract languages. Qt QR integration requires compatible Pentad Tools advertising `image.barcode` with boolean `qrOnly`, local ZBar and qrencode for tests. The iced native QR path remains separate. The native gate is only for a native wheel. See [packaging](PACKAGING.md) for clean install checks.
 
 ## Live-desktop release gate
 
@@ -41,3 +41,7 @@ Run this checklist on real, clean sessions with synthetic/allowed screen content
 | Flatpak | System chooser and document file dialogs; no native capture, host OCR bridge or broad file access |
 
 In every session verify correct pixels and dimensions (including negative monitor coordinates and mixed scaling where supported), back/cancel never starts another capture, keyboard-bound CLI modes do not change existing desktop shortcuts, clipboard ownership and explicit output receipt, no overwrite of originals, and removal of private temporary files. Test package install, launch from application menu, upgrade and removal. Do not mark the candidate stable or enable the signed repository pin until its advertised support is validated. Recording, scrolling capture and replay belong to a future phase.
+
+## Shared Qt QR client (2026-12-31)
+
+The Qt editor no longer owns a ZBar parser. It discovers a compatible version-1 Tools `image.barcode` with boolean `qrOnly` and `readOnly`, invokes only the privately rendered edited PNG, checks the bounded structured response and shows explicit text or Base64 copy. Missing compatible Tools disables QR; no fallback or automatic install. The unchanged experimental iced editor still needs its own client migration. Verified against a clean installed Tools candidate: 84/92 Python tests passed, eight skipped (five opt-in D-Bus tests and three absent native PNG-extension tests). Actual Qt crop -> QR result, bounded overlay, explicit binary copy, actual OCR, missing-provider and no automatic clipboard writes passed. No live desktop or distro package pin tested; this draft depends on a reviewed compatible Tools release before replacing the current published package.

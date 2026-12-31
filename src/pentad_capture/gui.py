@@ -4,8 +4,6 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -18,6 +16,7 @@ from .appearance import CaptureButton, paint_canvas_background, setup_window
 from .model import Document
 from .editor_widgets import PinnedImage, copy_png_to_clipboard, preview_image
 from .engine import pentad_screenshot as shot
+from .tools_client import discover_tools, qr_request, qr_codes, MAX_REPLY
 
 
 class Canvas(QWidget):
@@ -130,7 +129,7 @@ class Window(QWidget):
         self.job_kind=None
         self.cancelled=False
         self.close_after=False
-        self.ocr_cli=self.find_ocr()
+        self.ocr_cli,self.qr_cli=discover_tools()
         self.ink='#e45d63'
         self.mode_colors={}
         self.mode_sizes={}
@@ -194,7 +193,7 @@ class Window(QWidget):
         self.ocr_btn=self.button(bottom,'OCR',self.start_ocr)
         self.ocr_btn.setToolTip('Recognize text in the edited image using local Pentad Tools')
         self.qr_btn=self.button(bottom,'Scan QR',self.start_qr)
-        self.qr_btn.setToolTip('Decode QR codes from the edited image locally; requires ZBar')
+        self.qr_btn.setToolTip('Decode QR codes locally with Pentad Tools and ZBar')
         self.pin_btn=self.button(bottom,'Pin',self.pin)
         self.pin_btn.setToolTip('Open edited image in a separate floating window')
         self.copy_btn=self.button(bottom,'Copy image',self.copy)
@@ -215,22 +214,6 @@ class Window(QWidget):
         b.clicked.connect(slot)
         layout.addWidget(b)
         return b
-    @staticmethod
-    def find_ocr():
-        cli=shutil.which('pentad-tools')
-        if not cli:
-            return None
-        try:
-            p=subprocess.run([cli,'list'],capture_output=True,timeout=3,check=True)
-            data=json.loads(p.stdout)
-            if data.get('protocol') != 1:
-                return None
-            for op in data.get('operations',[]):
-                if op.get('id')=='image.ocr' and not op.get('missing'):
-                    return cli
-        except (OSError,ValueError,TypeError,subprocess.SubprocessError):
-            pass
-        return None
     def refresh_buttons(self):
         busy=self.process is not None or self.job_temp is not None
         ready=self.document is not None and not busy and not self.preview.isNull()
@@ -245,8 +228,8 @@ class Window(QWidget):
         self.undo_btn.setEnabled(ready and bool(self.document.history))
         self.ocr_btn.setEnabled(ready and bool(self.ocr_cli))
         self.ocr_btn.setToolTip('Recognize edited image text locally' if self.ocr_cli else 'OCR requires Pentad Tools with local Tesseract')
-        self.qr_btn.setToolTip('Decode QR codes from the edited image locally' if shutil.which('zbarimg') else 'Install ZBar (zbarimg) to scan QR codes')
-        self.qr_btn.setEnabled(ready)
+        self.qr_btn.setToolTip('Decode edited image codes locally with Pentad Tools' if self.qr_cli else 'QR requires a compatible Pentad Tools with ZBar; relaunch after installation')
+        self.qr_btn.setEnabled(ready and bool(self.qr_cli))
         self.pin_btn.setEnabled(ready)
         self.color_btn.setEnabled(ready and self.mode not in ('crop','redact','blur','spotlight'))
         self.size_control.setEnabled(ready and self.mode not in ('crop','redact','highlight','spotlight'))
@@ -395,8 +378,8 @@ class Window(QWidget):
     def start_qr(self):
         if not self.document or self.job_temp is not None:
             return
-        if not shutil.which('zbarimg'):
-            self.status.setText('QR scan unavailable • Install ZBar (zbarimg) and try again')
+        if not self.qr_cli:
+            self.status.setText('QR scan unavailable • Install compatible Pentad Tools and ZBar, then relaunch')
             return
         self.canvas.qr_bounds=[]
         self.canvas.update()
@@ -409,7 +392,7 @@ class Window(QWidget):
             self.cancelled=False
             self.refresh_buttons()
             self.status.setText('Scanning edited image…')
-            self.launch(sys.executable,['-I',str(Path(__file__).with_name('qr.py')),str(path)])
+            self.launch(self.qr_cli,['run','--protocol','1'],qr_request(path))
         except Exception as err:
             self.clear_job()
             self.status.setText(str(err)[:180])
@@ -425,7 +408,8 @@ class Window(QWidget):
                 bounds.append(box)
         self.canvas.qr_bounds=bounds
         self.canvas.update()
-        texts=[code['text'] for code in codes]
+        texts=[code['text'] if isinstance(code.get('text'),str) else code['dataBase64'] for code in codes]
+        binary=[code.get('text') is None for code in codes]
         dlg=QDialog(self)
         dlg.setWindowTitle('Decoded QR codes')
         dlg.resize(480,360)
@@ -434,22 +418,25 @@ class Window(QWidget):
         note.setWordWrap(True)
         layout.addWidget(note)
         items=QListWidget()
+        items.setAccessibleName('Decoded QR codes')
         for i in range(len(codes)):
-            items.addItem(f'QR code {i+1}')
+            items.addItem(f'QR code {i+1}' + (' (binary)' if binary[i] else ''))
         layout.addWidget(items)
         result=QPlainTextEdit()
+        result.setAccessibleName('Decoded QR payload')
         result.setReadOnly(True)
         layout.addWidget(result,1)
+        actions=QHBoxLayout();layout.addLayout(actions);actions.addStretch(1)
+        copy=self.button(actions,'Copy code text',lambda:QApplication.clipboard().setText(texts[items.currentRow()]) if items.currentRow()>=0 else None)
+        copy.setToolTip('Copy complete decoded text or the explicitly labeled Base64 payload')
         def selected(index):
             if 0<=index<len(codes):
+                copy.setText('Copy Base64 payload' if binary[index] else 'Copy code text')
                 # Render invisible control / formatting chars explicitly instead of concealing them.
                 import unicodedata
                 result.setPlainText(''.join(f'\\u{ord(c):04x}' if unicodedata.category(c) in ('Cc','Cf') and c not in '\n\t' else c for c in texts[index]))
         items.currentRowChanged.connect(selected)
         items.setCurrentRow(0)
-        actions=QHBoxLayout();layout.addLayout(actions);actions.addStretch(1)
-        copy=self.button(actions,'Copy code text',lambda:QApplication.clipboard().setText(texts[items.currentRow()]) if items.currentRow()>=0 else None)
-        copy.setToolTip('Copy the complete decoded text, including any escaped characters')
         self.button(actions,'Close',dlg.accept)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.show()
@@ -585,9 +572,11 @@ class Window(QWidget):
         if self.process is not process: return
         kind=self.job_kind
         try:
-            result=json.loads(bytes(process.readAllStandardOutput()))
+            raw=bytes(process.readAllStandardOutput())
+            if kind=='qr' and len(raw)>MAX_REPLY: raise ValueError()
+            result=json.loads(raw)
             if not isinstance(result,dict): raise ValueError()
-        except ValueError:
+        except (ValueError,RecursionError):
             result={'ok':False,'reason':'io','message':'Capture helper stopped without a valid result'}
         canceled=self.cancelled or result.get('reason')=='cancelled' or result.get('cancelled') is True
         if canceled:
@@ -599,10 +588,13 @@ class Window(QWidget):
                 text=result['text']
                 self.status.setText('OCR ready')
                 self.ocr_result(text)
-            elif kind=='qr' and isinstance(result.get('codes'),list) and all(
-                    isinstance(c,dict) and isinstance(c.get('text'),str) for c in result['codes']):
-                self.status.setText('QR scan complete')
-                self.qr_result(result['codes'])
+            elif kind=='qr':
+                try:
+                    codes=qr_codes(result)
+                    self.status.setText('QR scan complete (result limit reached)' if result['truncated'] else 'QR scan complete')
+                    self.qr_result(codes)
+                except (ValueError,UnicodeError):
+                    self.status.setText('Invalid Tools QR response')
         else:
             self.status.setText(str(result.get('message') or result.get('reason') or 'Capture failed')[:180])
         self.clear_job()
