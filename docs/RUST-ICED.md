@@ -1,10 +1,10 @@
-# Experimental Rust + iced Capture editor
+# The Rust + iced Capture editor
 
-The existing standalone Qt/Cairo 0.1.0rc1 implementation is the
-pixel/performance reference and the packaged application. The visual reference
+This is the main Capture editor, still an alpha. The earlier standalone
+Qt/Cairo 0.1.0rc1 implementation is the pixel/performance reference. The visual reference
 is the current Pentad Shell screenshot editor (floating icon dock and crop
-selection), not the older standalone Qt toolbar layout. This experiment is a
-separate executable and does not replace
+selection), not the older standalone Qt toolbar layout. It is a
+separate executable: it does not overwrite
 `pentad-capture`, register shortcuts, install packages, or modify the desktop.
 The initial crop/redact/copy/save milestone has been expanded to the **11
 annotation modes and non-destructive layer editing**, including contextual style
