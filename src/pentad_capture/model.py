@@ -159,9 +159,9 @@ class Document:
         document,crop = shot._validate_document(self.state,self._source.get_width(),self._source.get_height())
         return shot._render(self._source,document,crop,'Sans')
 
-    def render_surface(self):
+    def render_surface(self, *, surface_factory=None):
         document,crop = shot._validate_document(self.state,self._source.get_width(),self._source.get_height())
-        return shot._render_surface(self._source,document,crop,'Sans')
+        return shot._render_surface(self._source,document,crop,'Sans',surface_factory=surface_factory)
 
     def save(self, directory):
         return Path(shot._save(str(directory),self.render()))

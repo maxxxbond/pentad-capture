@@ -1,11 +1,13 @@
 """Image presentation helpers; no desktop/window discovery, persistence, or network."""
+import cairo
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage,QPixmap,QStandardItemModel
 from PySide6.QtWidgets import QApplication,QWidget,QLabel,QHBoxLayout,QVBoxLayout,QPushButton,QSizePolicy
 
 
-def preview_image(document):
-    """Cairo and Qt share native-order premultiplied ARGB32. Copy before releasing surface."""
+def _copied_preview(document):
+    """Compatibility path: detach a borrowed Cairo surface before release."""
     surface = document.render_surface()
     try:
         image = QImage(surface.get_data(),surface.get_width(),surface.get_height(),surface.get_stride(),
@@ -13,6 +15,45 @@ def preview_image(document):
         return image.copy()
     finally:
         surface.finish()
+
+
+class _PreviewBufferUnavailable(Exception):
+    pass
+
+
+def _qt_surface(image, width, height):
+    # Both formats are native-order premultiplied ARGB32. A fresh QImage
+    # owns its pixels; require the packed stride. The renderer initializes
+    # every pixel with SOURCE before any overlay.
+    stride = image.bytesPerLine()
+    if stride != width * 4 or image.sizeInBytes() != stride * height:
+        raise _PreviewBufferUnavailable()
+    try:
+        return cairo.ImageSurface.create_for_data(image.bits(),cairo.FORMAT_ARGB32,width,height,stride)
+    except (TypeError,ValueError,BufferError):
+        raise _PreviewBufferUnavailable() from None
+
+
+def preview_image(document):
+    """Render into fresh Qt-owned pixels; never return a borrowed Cairo buffer."""
+    image = None
+    def allocate(width,height):
+        nonlocal image
+        image = QImage(width,height,QImage.Format.Format_ARGB32_Premultiplied)
+        if image.isNull():
+            raise MemoryError('Could not allocate edited image preview')
+        return _qt_surface(image,width,height)
+    try:
+        surface = document.render_surface(surface_factory=allocate)
+    except _PreviewBufferUnavailable:
+        # Only allocation/buffer compatibility can take the old detached
+        # path. A render failure itself must not retry or publish pixels.
+        image = None
+    else:
+        surface.finish()
+        del surface  # Release Cairo's buffer export before sharing the QImage.
+        return image
+    return _copied_preview(document)
 
 
 def copy_png_to_clipboard(png):
