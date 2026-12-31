@@ -18,7 +18,7 @@ pentad-capture-iced /path/to/local.png
 This requires Python 3.11+ and the current Arch Rust toolchain compatible with
 the committed Cargo.lock. A prebuilt package requires neither Python nor Rust.
 Use matching normal distro repositories for dependencies; do not disable
-package signature verification. Native grim/slurp and local ZBar or Tools OCR
+package signature verification. Native grim/slurp and compatible Tools QR (ZBar) or OCR (Tesseract)
 are optional; their availability is detected at runtime.
 
 The preparation script generates a deterministic Git source archive and a

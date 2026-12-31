@@ -14,7 +14,7 @@ tests/tools/test_pentad_screenshot.py -> tests/test_upstream_screenshot.py
 
 The original Cairo export/crop/annotation engine is used for preview and saved files.
 The native output adapter calls its existing grim capture function.
-OCR and the Qt editor's QR scan call the versioned public Pentad Tools CLI instead of duplicating their algorithms. See Pentad Tools PR #2 for the structured QR owner step. The experimental iced frontend remains a separate migration task.
+OCR and QR scanning in both editors call the versioned public Pentad Tools CLI instead of duplicating their algorithms. See Pentad Tools PR #2 for the structured QR owner step.
 
 The complete upstream LICENSES/ inventory is included unchanged at the maintainer's
 request. Capture's interface reuses the unmodified Geist variable TTF (OFL-1.1)

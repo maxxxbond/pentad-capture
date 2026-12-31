@@ -2674,7 +2674,6 @@ dependencies = [
  "libc",
  "png 0.18.1",
  "rfd",
- "roxmltree 0.21.3",
  "serde_json",
  "tempfile",
  "tiny-skia",
