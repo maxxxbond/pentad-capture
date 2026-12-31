@@ -25,8 +25,8 @@ def local_file(uri):
     return Path(path)
 
 
-def copy_png(source, dest):
-    """Snapshot an explicit local regular file, without reading streams or overwriting anything."""
+def _snapshot_png(source, dest):
+    """Copy and decode the private snapshot; its caller owns the returned surface."""
     source = Path(source)
     fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     target_created = False
@@ -52,9 +52,7 @@ def copy_png(source, dest):
                     if total > MAX_BYTES:
                         raise shot.RequestError('Screenshot file exceeds limits')
                     writer.write(chunk)
-        surface,width,height = shot._png(Path(dest))
-        surface.finish()
-        return width,height
+        return shot._png(Path(dest))
     except BaseException:
         if target_created:
             Path(dest).unlink(missing_ok=True)
@@ -63,16 +61,28 @@ def copy_png(source, dest):
         os.close(fd)
 
 
+def copy_png(source, dest):
+    """Snapshot and validate an explicit local PNG, returning its dimensions."""
+    surface, width, height = _snapshot_png(source, dest)
+    try:
+        surface.finish()
+    except BaseException:
+        Path(dest).unlink(missing_ok=True)
+        raise
+    return width, height
+
+
 class Document:
     def __init__(self, path):
         self._temp = tempfile.TemporaryDirectory(prefix='pentad-capture-')
         self._source = None
         try:
             self.path = Path(self._temp.name) / 'source.png'
-            w,h = copy_png(path,self.path)
+            # Retain the already validated decode instead of decoding our
+            # private snapshot a second time. No additional image is retained.
+            self._source,w,h = _snapshot_png(path,self.path)
             self.state = {'width':w,'height':h,'crop':{'x':0,'y':0,'width':w,'height':h},'annotations':[]}
             self.history = []
-            self._source, _, _ = shot._png(self.path)
         except BaseException:
             self.close()
             raise
