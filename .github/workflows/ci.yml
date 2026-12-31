@@ -52,15 +52,15 @@ jobs:
           pentad-capture --help
           python -c 'import os; from pentad_capture.engine import native_png; assert bool(native_png._library()) == (os.environ["PENTAD_CAPTURE_BUILD_RUST"] == "1")'
           python scripts/smoke_install.py
-      - name: Install pinned public Tools for actual local OCR
+      - name: Install pinned public Tools for actual local OCR and QR
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/maxxxbond/pentad-tools.git "$RUNNER_TEMP/pentad-tools"
-          git -C "$RUNNER_TEMP/pentad-tools" checkout --detach 6962d3277afc769941f0b34cca6306704ed7b209
+          git -C "$RUNNER_TEMP/pentad-tools" checkout --detach 442846549cff04d758bf9c6f878305efc098ab42
           python -m pip install --no-deps --no-build-isolation "$RUNNER_TEMP/pentad-tools"
-      - name: Installed artifact unit, GUI and OCR tests
+      - name: Installed artifact unit, GUI, OCR and QR tests
         run: |
           cd "$RUNNER_TEMP"
-          PENTAD_CAPTURE_OCR_TEST=1 python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
+          PENTAD_CAPTURE_OCR_TEST=1 PENTAD_CAPTURE_QR_TEST=1 python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
       - name: D-Bus fixture tests on isolated session bus
         run: |
           cd "$RUNNER_TEMP"

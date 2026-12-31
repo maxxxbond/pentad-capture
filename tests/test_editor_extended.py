@@ -159,8 +159,13 @@ class ExtendedEditorTest(unittest.TestCase):
         QTest.mouseClick(next(b for b in dialog.findChildren(QPushButton) if b.text()=='Copy Base64 payload'),Qt.MouseButton.LeftButton)
         self.assertEqual(self.app.clipboard().text(),'AP+A')
 
-    @unittest.skipUnless(shutil.which('zbarimg') and shutil.which('qrencode'),'Optional ZBar/qrencode integration')
+    @unittest.skipUnless(os.environ.get('PENTAD_CAPTURE_QR_TEST') == '1' or (shutil.which('zbarimg') and shutil.which('qrencode')), 'Optional ZBar/qrencode integration')
     def test_real_qr_job_scans_edited_crop_and_never_auto_copies(self):
+        required = os.environ.get('PENTAD_CAPTURE_QR_TEST') == '1'
+        if required:
+            self.assertTrue(shutil.which('zbarimg'), 'Required ZBar decoder missing')
+            self.assertTrue(shutil.which('qrencode'), 'Required QR fixture encoder missing')
+            self.assertTrue(self.w.qr_cli, 'Pinned compatible Tools QR owner is not advertised')
         # Two actual decodable symbols, plus a decorative square. Crop one symbol out.
         for name,value in [('one','https://example.test/public'),('two','NEVER DECODE OUTSIDE CROP')]:
             subprocess.run(['qrencode','-s','6','-o',str(self.directory/(name+'.png')),value],check=True)
