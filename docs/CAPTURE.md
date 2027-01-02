@@ -21,6 +21,7 @@ pentad-capture-iced --area
 
 - **Hyprland, Sway and other wlroots desktops:** with `grim` and `slurp` installed you select on the live screen.
 - **GNOME and Plasma:** these desktops do not let an app draw over the live screen. The desktop takes one picture, you select on it, and only your part goes to the editor. The picture of the whole desktop is removed as soon as it has been read.
+- **On Plasma** the package's menu entry asks KWin for its own screenshot service, the one Spectacle uses. Then there is no permission question and the pointer stays out of the picture. Started without that entry, for example from a build folder, Capture asks the portal instead, and Plasma's portal always paints the pointer in.
 - **The first time on GNOME** it asks whether Pentad Capture may take screenshots. If you deny it, allow it later in the privacy settings, or use **Desktop picker**, which needs no permission.
 - **Several displays** arrive from GNOME and Plasma as one picture, so they are shown together, smaller, while you select.
 

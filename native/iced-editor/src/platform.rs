@@ -1,5 +1,6 @@
 //! Explicit acquisition only. A failed, denied or cancelled request never attempts a different
-//! backend or an unselected capture mode. No platform API is called merely to edit a file.
+//! backend or an unselected capture mode. Plasma's own screenshot service is asked first there; when
+//! it does not know this app, nothing was refused by the user and the portal asks them. No platform API is called merely to edit a file.
 use std::{borrow::Cow, fmt};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -316,6 +317,88 @@ mod linux {
             ),
         )
         .await;
+    }
+    /// The whole desktop from Plasma's own screenshot service, without the pointer: the portal
+    /// there always paints it into the picture. KWin answers only an app whose desktop file asks
+    /// for it, so `None` means "use the portal".
+    async fn plasma_desktop(bus: &Connection) -> Option<Vec<u8>> {
+        const KWIN: &str = "org.kde.KWin.ScreenShot2";
+        let (sender, mut pipe) = tokio::net::unix::pipe::pipe().ok()?;
+        let sender = sender.into_blocking_fd().ok()?;
+        let options = HashMap::from([
+            ("include-cursor", Value::from(false)),
+            ("native-resolution", Value::from(true)),
+        ]);
+        let reply = {
+            let fd = zbus::zvariant::Fd::from(sender);
+            timeout(
+                SHORT,
+                bus.call_method(
+                    Some(KWIN),
+                    "/org/kde/KWin/ScreenShot2",
+                    Some(KWIN),
+                    "CaptureWorkspace",
+                    &(options, fd),
+                ),
+            )
+            .await
+            .ok()?
+            .ok()?
+            // Our end of the pipe closes here, so the picture ends when KWin closes its own.
+        };
+        let info: HashMap<String, OwnedValue> = reply.body().deserialize().ok()?;
+        let number = |key: &str| u32::try_from(info.get(key)?).ok();
+        let (width, height) = (number("width")?, number("height")?);
+        let (stride, format) = (number("stride")? as usize, number("format")?);
+        let size = stride.checked_mul(height as usize)?;
+        if !valid_dims(width, height) || stride < width as usize * 4 || size > MAX_BYTES {
+            return None;
+        }
+        let mut raw = Vec::new();
+        raw.try_reserve_exact(size).ok()?;
+        timeout(
+            Duration::from_secs(20),
+            (&mut pipe).take(size as u64).read_to_end(&mut raw),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        if raw.len() != size {
+            return None;
+        }
+        tokio::task::spawn_blocking(move || plasma_png(&raw, width, height, stride, format))
+            .await
+            .ok()?
+    }
+    /// KWin names the order of the bytes with a number of Qt's `QImage::Format`.
+    fn plasma_png(
+        raw: &[u8],
+        width: u32,
+        height: u32,
+        stride: usize,
+        format: u32,
+    ) -> Option<Vec<u8>> {
+        let order = match format {
+            4..=6 if cfg!(target_endian = "little") => [2, 1, 0],
+            16..=18 => [0, 1, 2],
+            _ => return None,
+        };
+        // A desktop has nothing behind it, so its alpha says nothing.
+        let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+        for row in raw.chunks_exact(stride) {
+            for p in row[..width as usize * 4].chunks_exact(4) {
+                rgb.extend(order.map(|i: usize| p[i]));
+            }
+        }
+        let mut out = Vec::new();
+        let mut png = png::Encoder::new(&mut out, width, height);
+        png.set_color(png::ColorType::Rgb);
+        png.set_depth(png::BitDepth::Eight);
+        png.set_compression(png::Compression::Fastest);
+        let mut writer = png.write_header().ok()?;
+        writer.write_image_data(&rgb).ok()?;
+        writer.finish().ok()?;
+        Some(out)
     }
     async fn portal_path(
         bus: Connection,
@@ -762,8 +845,11 @@ mod linux {
         match mode {
             CaptureMode::Portal | CaptureMode::Area | CaptureMode::Desktop => {
                 let bus = session_bus().await?;
-                introduce(&bus).await;
                 let chooser = mode == CaptureMode::Portal;
+                if !chooser && let Some(picture) = plasma_desktop(&bus).await {
+                    return Ok(picture);
+                }
+                introduce(&bus).await;
                 let asked = SystemTime::now();
                 let p = portal_path(bus, chooser, INTERACTIVE).await?;
                 tokio::task::spawn_blocking(move || {

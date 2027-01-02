@@ -59,7 +59,7 @@ The first version, built with Python and Qt, stays in this repository as `pentad
 
 An early alpha. Editing a PNG works without any desktop support. Taking the screenshot depends on your desktop:
 
-- **GNOME and Plasma:** the screen stands still, you drag over the part you want, and the editor opens with it. The desktop asks for your permission the first time.
+- **GNOME and Plasma:** the screen stands still, you drag over the part you want, and the editor opens with it. GNOME asks for your permission the first time.
 - **Hyprland, Sway and other wlroots desktops:** the same, selected on the live screen with `grim` and `slurp` when they are installed.
 
 Not every desktop has been tried on a real computer yet. The [verification table](docs/VALIDATION.md) says which ones were. When a capture is canceled or refused, Capture stops there and never takes another one behind your back. [Capture modes and shortcuts](docs/CAPTURE.md) has the details.

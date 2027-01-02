@@ -10,6 +10,7 @@ MimeType=image/png;
 StartupNotify=false
 Actions=area;
 StartupWMClass=com.github.maxxxbond.PentadCaptureIced
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
 
 [Desktop Action area]
 Name=Select Area

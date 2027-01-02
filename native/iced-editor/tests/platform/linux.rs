@@ -609,3 +609,62 @@ async fn clipboard_private_x11_paste() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+struct Kwin {
+    allowed: bool,
+    short: bool,
+}
+#[zbus::interface(name = "org.kde.KWin.ScreenShot2")]
+impl Kwin {
+    async fn capture_workspace(
+        &self,
+        options: HashMap<String, OwnedValue>,
+        pipe: zbus::zvariant::OwnedFd,
+    ) -> zbus::fdo::Result<HashMap<&'static str, Value<'static>>> {
+        if !self.allowed {
+            return Err(zbus::fdo::Error::AccessDenied("not authorized".into()));
+        }
+        assert!(!bool::try_from(&options["include-cursor"]).unwrap());
+        assert!(bool::try_from(&options["native-resolution"]).unwrap());
+        // Blue, green, red, alpha; two pixels and four spare bytes in a row, larger than a pipe.
+        let mut raw = [1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9].repeat(16_000);
+        if self.short {
+            raw.truncate(100_000);
+        }
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let fd: std::os::fd::OwnedFd = pipe.into();
+            File::from(fd).write_all(&raw).unwrap();
+        });
+        Ok(HashMap::from([
+            ("type", "raw".into()),
+            ("width", 2u32.into()),
+            ("height", 16_000u32.into()),
+            ("stride", 12u32.into()),
+            ("format", 6u32.into()),
+        ]))
+    }
+}
+#[tokio::test]
+async fn plasma_gives_the_desktop_without_the_pointer_or_leaves_it_to_the_portal() {
+    for (allowed, short) in [(true, false), (true, true), (false, false)] {
+        let (a, b) = tokio::net::UnixStream::pair().unwrap();
+        let guid = zbus::Guid::generate();
+        let server = zbus::connection::Builder::unix_stream(a)
+            .server(guid)
+            .unwrap()
+            .p2p()
+            .serve_at("/org/kde/KWin/ScreenShot2", Kwin { allowed, short })
+            .unwrap()
+            .build();
+        let client = zbus::connection::Builder::unix_stream(b).p2p().build();
+        let (_server, client) = tokio::try_join!(server, client).unwrap();
+        let picture = plasma_desktop(&client).await;
+        assert_eq!(picture.is_some(), allowed && !short);
+        if let Some(picture) = picture {
+            let doc = Document::from_png_bytes(&picture).unwrap();
+            assert_eq!(doc.original_size(), (2, 16_000));
+            assert_eq!(doc.original_rgba()[..8], [3, 2, 1, 255, 6, 5, 4, 255]);
+        }
+    }
+}
