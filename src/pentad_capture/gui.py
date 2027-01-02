@@ -510,7 +510,7 @@ class Window(QWidget):
         def begin():
             if self.job_temp is not job: return
             self.status.setText('Waiting for screenshot…')
-            self.showMinimized()
+            self.step_aside()
             # Avoid including our editor in a native capture. Desktop controls final timing.
             QTimer.singleShot(180,lambda:self.launch(sys.executable,args) if self.job_temp is job else None)
         def countdown(n):
@@ -519,6 +519,16 @@ class Window(QWidget):
             self.status.setText(f'Screenshot in {n} s — Esc to cancel')
             QTimer.singleShot(1000,lambda:countdown(n-1))
         countdown(int(seconds or 0))
+    def step_aside(self):
+        # A Wayland window can minimize itself but cannot undo it, so unmap it there.
+        if QApplication.platformName().startswith('wayland'):
+            QApplication.setQuitOnLastWindowClosed(False)
+            self.hide()
+        else: self.showMinimized()
+    def step_back(self):
+        if self.isMinimized(): self.showNormal()
+        else: self.show()
+        QApplication.setQuitOnLastWindowClosed(True)
     def start_ocr(self):
         if not self.document or self.job_temp is not None or not self.ocr_cli:
             return
@@ -574,7 +584,7 @@ class Window(QWidget):
         if self.job_temp: self.job_temp.cleanup()
         self.job_temp=None
         self.job_kind=None
-        if kind=='capture': self.showNormal()
+        if kind=='capture': self.step_back()
         self.refresh_buttons()
         if self.close_after: QTimer.singleShot(0,self.close)
     def finished(self,process,code):
@@ -645,6 +655,7 @@ def main(argv=None):
     if args.delay and not args.capture: parser.error('--delay requires --capture')
     app=QApplication([sys.argv[0]])
     app.setApplicationName('Pentad Capture')
+    app.setDesktopFileName('com.github.maxxxbond.PentadCapture')
     window=Window(args.png)
     window.show()
     if args.capture:
