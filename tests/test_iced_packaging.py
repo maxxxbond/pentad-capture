@@ -58,7 +58,9 @@ class Packaging(unittest.TestCase):
             self.assertIn("test 1.0.0\tMIT\tlegal.txt", (dest / "DECLARATIONS.tsv").read_text())
         packaging = ROOT / "packaging/arch"
         desktop = (packaging / "com.github.maxxxbond.PentadCaptureIced.desktop").read_text()
-        self.assertIn("Exec=pentad-capture-iced %f", desktop)
+        self.assertIn("Exec=/usr/bin/pentad-capture-iced %f", desktop)
+        # KWin 6.6 gives its screenshot service only to an entry with the full path.
+        self.assertNotIn("Exec=pentad", desktop)
         self.assertIn("Icon=com.github.maxxxbond.PentadCaptureIced", desktop)
         source = (ROOT / "native/iced-editor/src/ui.rs").read_text()
         self.assertIn('APPLICATION_ID: &str = "com.github.maxxxbond.PentadCaptureIced"', source)

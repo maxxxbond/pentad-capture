@@ -2,7 +2,7 @@
 Type=Application
 Name=Pentad Capture
 Comment=Take, mark up and share screenshots
-Exec=pentad-capture-iced %f
+Exec=/usr/bin/pentad-capture-iced %f
 Terminal=false
 Icon=com.github.maxxxbond.PentadCaptureIced
 Categories=Graphics;2DGraphics;RasterGraphics;
@@ -14,4 +14,4 @@ X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
 
 [Desktop Action area]
 Name=Select Area
-Exec=pentad-capture-iced --area
+Exec=/usr/bin/pentad-capture-iced --area

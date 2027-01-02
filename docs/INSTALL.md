@@ -38,10 +38,13 @@ Put it in the app menu:
 
 ```sh
 mkdir -p ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
-cp packaging/arch/com.github.maxxxbond.PentadCaptureIced.desktop ~/.local/share/applications/
+sed "s|/usr/bin/|$HOME/.local/bin/|" packaging/arch/com.github.maxxxbond.PentadCaptureIced.desktop \
+  > ~/.local/share/applications/com.github.maxxxbond.PentadCaptureIced.desktop
 cp share/icons/hicolor/scalable/apps/com.github.maxxxbond.PentadCapture.svg \
   ~/.local/share/icons/hicolor/scalable/apps/com.github.maxxxbond.PentadCaptureIced.svg
 ```
+
+The menu entry needs the full path: KDE Plasma checks it before it lets Capture take a picture without asking.
 
 `~/.local/bin` has to be on your `PATH`; log out and in if it was just created. On other distributions install `cargo`
 from your package manager or [rustup](https://rustup.rs). `grim` and `slurp` are only used on Sway, Hyprland and
