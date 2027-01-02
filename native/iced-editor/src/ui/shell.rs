@@ -557,6 +557,7 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
         )
         .center(Length::Fill)
         .style(style);
+        let area = e.area_mode();
         let strip = container(
             row![
                 action(
@@ -571,15 +572,33 @@ pub(super) fn view(e: &Editor) -> Element<'_, Message> {
                 ),
                 action(
                     Icon::Capture,
-                    "Screenshot…",
-                    "Choose how to capture",
+                    if area.is_some() {
+                        "Select area"
+                    } else {
+                        "Screenshot…"
+                    },
+                    "Take a screenshot",
                     true,
                     Role::Selected,
-                    e.busy.is_none().then_some(Message::ToggleCapture),
+                    e.busy
+                        .is_none()
+                        .then_some(area.map_or(Message::ToggleCapture, Message::Capture)),
                     tooltip::Position::Top,
                     e.preview_scale
                 )
             ]
+            .push(area.map(|_| {
+                action(
+                    Icon::More,
+                    "More ways",
+                    "Other ways to capture",
+                    false,
+                    Role::Plain,
+                    e.busy.is_none().then_some(Message::ToggleCapture),
+                    tooltip::Position::Top,
+                    e.preview_scale,
+                )
+            }))
             .spacing(2),
         )
         .padding(5)

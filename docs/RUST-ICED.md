@@ -100,8 +100,10 @@ prior dock; editor shortcuts cannot modify or export behind the capture menu.
   is covered by retained-vs-fresh pixel tests with a two-buffer age. Viewport
   points map to original-image pixel coordinates, not screen coordinates.
 - `platform.rs`: capture and clipboard are separate from editor logic. Linux
-  acquisition uses the desktop Screenshot Portal chooser, or explicit local
-  grim/slurp modes only when their prerequisites are detected. Failures,
+  acquisition uses the desktop Screenshot Portal, or explicit local
+  grim/slurp modes only when their prerequisites are detected. Where the compositor
+  has no region tool, the portal gives one picture of the desktop and `ui/picker.rs`
+  lets the user choose the area on it; that picture's file is removed once read. Failures,
   cancellations and denials are not silently retried by a different backend.
   The editor remains usable with existing PNGs when capture is unavailable.
   Optional compatible Pentad Tools QR (ZBar) and OCR (Tesseract) consume only
@@ -117,8 +119,8 @@ No automatic screen capture, clipboard read, upload or opening of links occurs.
 
 | Desktop / session | Intended acquisition path | Native end-to-end status |
 | --- | --- | --- |
-| GNOME Wayland | Portal chooser (available modes decided by desktop) | Not yet physically verified |
-| KDE Plasma Wayland | Portal chooser (available modes decided by desktop) | Not yet physically verified |
+| GNOME Wayland | One portal picture, area selected on it in Capture; or the portal chooser | Ubuntu 26.04, GNOME 50, one display at 100% in a virtual session: permission, selection, Esc, Print key, copy |
+| KDE Plasma Wayland | One portal picture, area selected on it in Capture; or the portal chooser | Not yet physically verified |
 | Sway | Portal chooser, or explicit grim/slurp if protocols are available | Not yet physically verified |
 | Hyprland | Portal chooser, or explicit grim/slurp if protocols are available | Not yet physically verified |
 | Niri | Portal chooser, or explicit native path only if capabilities are actually advertised | Not yet physically verified |

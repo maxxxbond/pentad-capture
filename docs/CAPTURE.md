@@ -1,6 +1,34 @@
 # Take a screenshot
 
-Start Pentad Capture from the application menu. **Screenshot…** asks your desktop to open its own selector. KDE Plasma, GNOME and other desktops may expose different region, screen or window choices in that selector. Pentad does not choose on your behalf. A missing portal, denial, closing the selector or an error never starts a second capture. The desktop must have a working Screenshot portal v2 and PyGObject.
+Press your screenshot key, drag over the part you want, and the editor opens with it. Without a key, open Pentad Capture and press **Select area**. The **⋯** button next to it has the other ways that work on your desktop.
+
+While you select: **Enter** takes the whole screen, **Esc** or a right click leaves without a picture.
+
+## Set the key
+
+The command is the same on every desktop:
+
+```sh
+pentad-capture-iced --area
+```
+
+- **GNOME, Ubuntu:** Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts. Add the command and press the key you want. To use Print, first give GNOME's own "Take a screenshot interactively" another key in the Screenshots group.
+- **KDE Plasma:** System Settings → Keyboard → Shortcuts → Add New → Command.
+- **Hyprland:** bind the command to Print in your Hyprland configuration.
+- **Sway:** `bindsym Print exec pentad-capture-iced --area`
+
+## What differs between desktops
+
+- **Hyprland, Sway and other wlroots desktops:** with `grim` and `slurp` installed you select on the live screen.
+- **GNOME and Plasma:** these desktops do not let an app draw over the live screen. The desktop takes one picture, you select on it, and only your part goes to the editor. The picture of the whole desktop is removed as soon as it has been read.
+- **The first time on GNOME** it asks whether Pentad Capture may take screenshots. If you deny it, allow it later in the privacy settings, or use **Desktop picker**, which needs no permission.
+- **Several displays** arrive from GNOME and Plasma as one picture, so they are shown together, smaller, while you select.
+
+## Commands of the Qt version
+
+The rest of this page is about the first version, `pentad-capture`.
+
+Start it from the application menu. **Screenshot…** asks your desktop to open its own selector. KDE Plasma, GNOME and other desktops may expose different region, screen or window choices in that selector. Pentad does not choose on your behalf. A missing portal, denial, closing the selector or an error never starts a second capture. The desktop must have a working Screenshot portal v2 and PyGObject.
 
 On eligible native Wayland sessions, **Native capture…** offers:
 
@@ -11,7 +39,7 @@ On eligible native Wayland sessions, **Native capture…** offers:
 
 The native controls are not offered inside Flatpak or on unsupported sessions. Eligibility is not a guarantee of screen capture protocol support; errors stay explicit. Capture never uploads or copies an image automatically. It opens a private PNG in the editor for you to review, edit and export. Use the delay selector (0, 3, 5 or 10 seconds) to start the request later. The countdown is before the screenshot or selector; Escape in the editor cancels the countdown.
 
-## Set your own screenshot shortcuts
+### Set your own screenshot shortcuts
 
 Pentad does not claim global keys or overwrite compositor configuration. Assign the appropriate command in your desktop's existing shortcut settings. Examples:
 
@@ -28,6 +56,6 @@ Screen output names must match a currently visible display exactly. Without `--o
 
 For KDE Plasma use System Settings → Keyboard → Shortcuts; for GNOME use Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts. On Hyprland/Sway/Niri, bind the command using your compositor's own configuration syntax (check its installed version); do not remove your old screenshot bindings until the new command works. For a Flatpak install, configure the generic portal action using its application command, not the native modes.
 
-## Verification limits
+### Verification limits
 
 The included native tests execute the installed helper and real subprocess protocol against synthetic PNGs and selector/monitor fixtures, including negative geometry, no-capture cancellation, output validation, and UI loading. This does not establish real screenshot support across desktop versions, mixed scale or compositors. On physical/nested desktop sessions, test each available mode, cancellation, delayed capture, multiple monitors including mixed scales and disconnected outputs, and clipboard behavior. Keep the existing desktop screenshot utility until it works on your session.
