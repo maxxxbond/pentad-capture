@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Pentad Capture
+Name=Pentad Capture (Qt)
 Comment=Capture and edit screenshots locally
 Exec=pentad-capture %f
 Terminal=false
