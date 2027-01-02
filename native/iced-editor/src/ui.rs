@@ -124,6 +124,7 @@ enum Message {
     ToggleCapture,
     Refresh,
     Probed(Capabilities),
+    SystemTheme(iced::theme::Mode),
     Capture(CaptureMode),
     LoadDone(Result<Option<(Document, String)>, String>),
     CaptureDone(Result<Document, CaptureErrorText>),
@@ -183,6 +184,7 @@ impl std::fmt::Debug for Message {
             Self::ToggleCapture => "Capture menu",
             Self::Refresh => "Refresh",
             Self::Probed(_) => "Capabilities",
+            Self::SystemTheme(_) => "System theme",
             Self::Capture(_) => "Capture",
             Self::LoadDone(_) => "Load result",
             Self::CaptureDone(_) => "Capture result",
@@ -242,6 +244,7 @@ impl AsRef<[u8]> for PixelOwner {
 }
 
 struct Editor {
+    system_theme: Option<Theme>,
     doc: Option<Document>,
     handle: Option<image::Handle>,
     name: String,
@@ -292,6 +295,7 @@ pub(crate) fn window_identity() -> window::settings::PlatformSpecific {
 impl Editor {
     fn new() -> Self {
         Self {
+            system_theme: None,
             doc: None,
             handle: None,
             name: String::new(),
@@ -646,6 +650,15 @@ impl Editor {
                 ]);
             }
             Message::Probed(c) => self.capabilities = Some(c),
+            // On Wayland every new window reports no theme, and a screenshot opens
+            // a new window, so keep the last theme the desktop did name.
+            Message::SystemTheme(iced::theme::Mode::Light) => {
+                self.system_theme = Some(Theme::Light);
+            }
+            Message::SystemTheme(iced::theme::Mode::Dark) => {
+                self.system_theme = Some(Theme::Dark);
+            }
+            Message::SystemTheme(iced::theme::Mode::None) => {}
             Message::Resize(s) => {
                 if self.size != s {
                     self.size = s;
@@ -1280,11 +1293,15 @@ fn native_drag_events(
     routed_event(event.clone(), status, id).map(|_| Message::NativeEvent(id, event, status))
 }
 fn events(state: &Editor) -> Subscription<Message> {
-    if state.dragging_dock {
+    let input = if state.dragging_dock {
         iced::event::listen_with(native_drag_events)
     } else {
         iced::event::listen_with(native_events)
-    }
+    };
+    Subscription::batch([
+        input,
+        iced::system::theme_changes().map(Message::SystemTheme),
+    ])
 }
 fn native_view(s: &Editor, id: window::Id) -> Element<'_, Message> {
     services::pin_view(s, id).unwrap_or_else(|| s.view())
@@ -1306,14 +1323,18 @@ pub fn run(open: Option<PathBuf>) -> iced::Result {
                 .clone()
                 .map_or_else(Task::none, |p| state.start(Request::Path(p)));
             let cap = Task::perform(platform::capabilities(), Message::Probed);
-            (state, Task::batch([win, cap, load, services::probe()]))
+            let theme = iced::system::theme().map(Message::SystemTheme);
+            (
+                state,
+                Task::batch([win, cap, load, theme, services::probe()]),
+            )
         },
         Editor::update,
         native_view,
     )
     .title(|s: &Editor, id| services::pin_title(s, id).unwrap_or_else(|| s.title()))
     .subscription(events)
-    .theme(move |_: &Editor, _| theme_override.clone())
+    .theme(move |s: &Editor, _| theme_override.clone().or_else(|| s.system_theme.clone()))
     .font(GEIST)
     .default_font(FAMILY)
     .run()
@@ -1329,6 +1350,16 @@ mod tests {
             "fixture.png".into(),
         );
         e
+    }
+    #[test]
+    fn a_new_window_without_a_theme_keeps_the_desktop_theme() {
+        use iced::theme::Mode;
+        let mut e = fixture();
+        let _ = e.update(Message::SystemTheme(Mode::Dark));
+        let _ = e.update(Message::SystemTheme(Mode::None));
+        assert_eq!(e.system_theme, Some(Theme::Dark));
+        let _ = e.update(Message::SystemTheme(Mode::Light));
+        assert_eq!(e.system_theme, Some(Theme::Light));
     }
     #[test]
     fn native_event_filter_ignores_hover_and_keeps_window_identity() {
@@ -1357,7 +1388,7 @@ mod tests {
         let mut keys = BTreeSet::new();
         for tool in Tool::ALL {
             let key = tool.shortcut();
-            assert!(keys.insert(key), "duplicate visible shortcut {key}");
+            assert!(keys.insert(key), "duplicate shortcut {key}");
             assert!(
                 matches!(shortcuts(keyboard::Key::Character(key.to_ascii_lowercase().into()),keyboard::Modifiers::empty()),Some(Message::Select(t)) if t == tool)
             );
