@@ -1,8 +1,11 @@
 <div align="center">
 
-<img src="share/icons/hicolor/scalable/apps/com.github.maxxxbond.PentadCapture.svg" alt="" width="72">
-
-# Pentad Capture
+<h1>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/lockup.svg">
+<img src="docs/assets/brand/lockup-on-light.svg" alt="Pentad Capture" height="72">
+</picture>
+</h1>
 
 **Take a screenshot. Say what you mean.**
 
@@ -65,6 +68,13 @@ Not every desktop has been tried on a real computer yet. The [verification table
 
 ## The Pentad family
 
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/assets/family.png">
+<img src="docs/assets/family-on-light.png" alt="The marks of the six pieces: Ring, Capture, Tools, Download, Greeter and Core" width="880">
+</picture>
+</p>
+
 [Pentad](https://github.com/maxxxbond/pentad) is a desktop shell for Hyprland. These are the pieces of it that have a repository of their own. You take the one you need.
 
 - [Ring](https://github.com/maxxxbond/pentad-ring): Your own actions in a round menu under the pointer.
@@ -73,6 +83,8 @@ Not every desktop has been tried on a real computer yet. The [verification table
 - [Download](https://github.com/maxxxbond/pentad-downloader): Saves what a link points at. An extension for Pentad.
 - [Greeter](https://github.com/maxxxbond/pentad-greeter): A login screen for greetd. Experimental.
 - [Core](https://github.com/maxxxbond/pentad-core): The contracts the apps share. For developers.
+
+The marks are cut like the Pentad mark: straight cuts, clear gaps, light from the upper left. The palest stone in each one stands for your work.
 
 Technology should give us time back, not take it. That is the idea behind Pentad, and each piece is held to it: it does its one job and gets out of the way.
 
