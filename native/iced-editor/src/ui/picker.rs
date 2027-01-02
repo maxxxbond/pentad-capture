@@ -69,6 +69,12 @@ impl Edges {
             self.3.clamp(t.1, t.3),
         )
     }
+    /// Where the renderer draws a picture of exactly this size. It finds the first pixel by
+    /// dividing and cutting off the rest, so on a fractional scale a rounding error would
+    /// move the tile by one pixel and leave a line between tiles. A hair inside is safe.
+    fn on_grid(self, scale: f32) -> Rectangle {
+        self.logical(scale) + Vector::new(0.02 / scale, 0.02 / scale)
+    }
     fn logical(self, scale: f32) -> Rectangle {
         Rectangle::new(
             Point::new(self.0 as f32 / scale, self.1 as f32 / scale),
@@ -391,7 +397,7 @@ impl Widget<Message, Theme, Renderer> for Area<'_> {
                     raster::Image::new(handle)
                         .filter_method(image::FilterMethod::Nearest)
                         .snap(true),
-                    t.at.logical(self.fitted.scale) + offset,
+                    t.at.on_grid(self.fitted.scale) + offset,
                     bounds,
                 );
             }
@@ -542,6 +548,21 @@ mod tests {
                 height: 200,
             };
             assert_eq!(f.project(all, (300, 200)), f.area);
+        }
+    }
+    #[test]
+    fn tiles_meet_without_a_gap_at_fractional_scales() {
+        // The software renderer's own sum for the first pixel of a picture.
+        let first = |at: f32, side: f32, pixels: i32| (at / (side / pixels as f32)) as i32;
+        for scale in [1., 1.1, 1.25, 1.333_333_4, 1.5, 1.75, 2., 2.25, 3.] {
+            for start in (0..7680).step_by(TILE).chain((7..2160).step_by(TILE)) {
+                for side in [1, 24, TILE as i32] {
+                    let at = Edges(start, start, start + side, start + side);
+                    let r = at.on_grid(scale);
+                    assert_eq!(first(r.x, r.width, side), start, "{scale} {side}");
+                    assert_eq!(first(r.y, r.height, side), start, "{scale} {side}");
+                }
+            }
         }
     }
     #[test]
