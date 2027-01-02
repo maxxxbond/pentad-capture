@@ -10,6 +10,11 @@ pub enum CaptureMode {
     Region,
     /// All outputs, not the current monitor.
     Screen,
+    /// One picture of the whole desktop from the portal, without the desktop's own chooser.
+    /// The editor lets the user choose an area on it.
+    Area,
+    /// The same picture, kept whole.
+    Desktop,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,7 +154,7 @@ mod linux {
         },
         path::{Path, PathBuf},
         process::Stdio,
-        time::Duration,
+        time::{Duration, SystemTime},
     };
     use tokio::{
         io::{AsyncReadExt, Interest},
@@ -296,7 +301,27 @@ mod linux {
         }
         Ok(path)
     }
-    async fn portal_path(bus: Connection, wait: Duration) -> Result<PathBuf, CaptureError> {
+    /// Tell the portal which app asks, so that its permission question and the desktop's privacy
+    /// settings name Pentad Capture. Older portals do not have this; the question is then unnamed.
+    async fn introduce(bus: &Connection) {
+        let none: HashMap<&str, Value<'_>> = HashMap::new();
+        let _ = timeout(
+            SHORT,
+            bus.call_method(
+                Some(SERVICE),
+                DESKTOP,
+                Some("org.freedesktop.host.portal.Registry"),
+                "Register",
+                &("com.github.maxxxbond.PentadCaptureIced", none),
+            ),
+        )
+        .await;
+    }
+    async fn portal_path(
+        bus: Connection,
+        interactive: bool,
+        wait: Duration,
+    ) -> Result<PathBuf, CaptureError> {
         let owner = portal_owner(&bus).await?;
         let sender = bus
             .unique_name()
@@ -323,7 +348,7 @@ mod linux {
         };
         let opts = HashMap::from([
             ("handle_token", Value::from(token.as_str())),
-            ("interactive", Value::from(true)),
+            ("interactive", Value::from(interactive)),
         ]);
         let msg = timeout(
             SHORT,
@@ -373,7 +398,23 @@ mod linux {
         }
         Ok(())
     }
-    // Never delete, rename, or modify portal-owned files. O_NONBLOCK ensures a FIFO is rejected
+    /// Without the desktop's chooser nobody asked for a file, yet GNOME leaves a picture of the
+    /// whole desktop in the user's folders for every request. Once it is read, take away exactly
+    /// that one: a plain file of this user, written after the request began.
+    fn discard_portal_png(path: &Path, asked: SystemTime) {
+        use std::os::unix::fs::MetadataExt;
+        let fresh = path.symlink_metadata().is_ok_and(|m| {
+            m.is_file()
+                && m.nlink() == 1
+                && m.uid() == unsafe { libc::geteuid() }
+                && m.modified()
+                    .is_ok_and(|t| t + Duration::from_millis(50) >= asked)
+        });
+        if fresh {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    // Reading never deletes, renames, or modifies portal-owned files. O_NONBLOCK ensures a FIFO is rejected
     // without waiting for a writer. Inspect the opened FD, not a separate path stat (TOCTOU).
     fn read_portal_png(path: &Path) -> Result<Vec<u8>, CaptureError> {
         let mut file = OpenOptions::new()
@@ -672,7 +713,7 @@ mod linux {
                 Some(geometry(&raw)?)
             }
             CaptureMode::Screen => None,
-            CaptureMode::Portal => {
+            CaptureMode::Portal | CaptureMode::Area | CaptureMode::Desktop => {
                 return Err(CaptureError::Unavailable("Choose a native capture mode"));
             }
         };
@@ -710,11 +751,21 @@ mod linux {
     /// replacing any current image. This keeps full decode to exactly one pass.
     pub async fn capture(mode: CaptureMode) -> Result<Vec<u8>, CaptureError> {
         match mode {
-            CaptureMode::Portal => {
-                let p = portal_path(session_bus().await?, INTERACTIVE).await?;
-                tokio::task::spawn_blocking(move || read_portal_png(&p))
-                    .await
-                    .map_err(|_| CaptureError::Failed("Could not read the screenshot"))?
+            CaptureMode::Portal | CaptureMode::Area | CaptureMode::Desktop => {
+                let bus = session_bus().await?;
+                introduce(&bus).await;
+                let chooser = mode == CaptureMode::Portal;
+                let asked = SystemTime::now();
+                let p = portal_path(bus, chooser, INTERACTIVE).await?;
+                tokio::task::spawn_blocking(move || {
+                    let read = read_portal_png(&p);
+                    if !chooser && read.is_ok() {
+                        discard_portal_png(&p, asked);
+                    }
+                    read
+                })
+                .await
+                .map_err(|_| CaptureError::Failed("Could not read the screenshot"))?
             }
             CaptureMode::Region | CaptureMode::Screen => {
                 native_capture(mode, &Native::probe().await).await

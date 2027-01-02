@@ -1,6 +1,7 @@
 //! The opt-in desktop client. The stable Qt app and its CLI stay untouched.
 mod appearance;
 mod layers;
+mod picker;
 #[cfg(all(test, feature = "proof"))]
 mod proof;
 mod services;
@@ -168,6 +169,11 @@ enum Message {
     DockPointer(Point),
     ReleaseDock,
     Closed(window::Id),
+    Asked(Result<(), String>),
+    PickerDrag(bool),
+    Picked(PixelRect),
+    PickerAll,
+    PickerCancel,
     Close,
     Confirm,
     Cancel,
@@ -220,6 +226,8 @@ impl std::fmt::Debug for Message {
             Self::Moved(_) => "Move",
             Self::GrabDock | Self::DockPointer(_) | Self::ReleaseDock => "Dock",
             Self::Closed(_) => "Closed",
+            Self::Asked(_) => "Permission",
+            Self::PickerDrag(_) | Self::Picked(_) | Self::PickerAll | Self::PickerCancel => "Area",
             Self::Close => "Close",
             Self::Confirm => "Confirm",
             Self::Cancel => "Cancel",
@@ -227,6 +235,8 @@ impl std::fmt::Debug for Message {
         })
     }
 }
+const CANCELLED: &str = "Capture cancelled";
+const DENIED: &str = "Screenshots are not allowed for Pentad Capture. Allow them in the desktop's privacy settings, or use the desktop picker.";
 #[derive(Clone)]
 struct CaptureErrorText(String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,6 +281,14 @@ struct Editor {
     capabilities: Option<Capabilities>,
     capture_menu: bool,
     waiting_close: Option<CaptureMode>,
+    capturing: Option<CaptureMode>,
+    /// A refused screenshot waits here while the desktop asks for permission.
+    asking: Option<CaptureMode>,
+    picker: Option<picker::Picker>,
+    /// The editor window's size, kept while the full-screen area selection is open.
+    editor_size: Option<Size>,
+    /// Started for a screenshot: there is no editor window until there is a picture.
+    shot_first: bool,
     busy: Option<Busy>,
     pending: Option<Request>,
     dirty: bool,
@@ -326,6 +344,11 @@ impl Editor {
             capabilities: None,
             capture_menu: false,
             waiting_close: None,
+            capturing: None,
+            asking: None,
+            picker: None,
+            editor_size: None,
+            shot_first: false,
             busy: None,
             pending: None,
             dirty: false,
@@ -351,6 +374,46 @@ impl Editor {
         self.window = Some(id);
         self.preview_scale = 0.; // Unknown until the native window reports its scale.
         task.map(|_| Message::None)
+    }
+    fn open_picker(&mut self, doc: Document) -> Task<Message> {
+        self.picker = Some(picker::Picker::new(doc));
+        self.editor_size = Some(self.size);
+        let (id, task) = window::open(window::Settings {
+            size: self.size,
+            fullscreen: true,
+            decorations: false,
+            exit_on_close_request: false,
+            platform_specific: window_identity(),
+            ..Default::default()
+        });
+        self.window = Some(id);
+        self.preview_scale = 0.;
+        task.map(|_| Message::None)
+    }
+    /// Leave the area selection, with the chosen pixels or with nothing.
+    fn close_picker(&mut self, area: Option<PixelRect>) -> Task<Message> {
+        let Some(picker) = self.picker.take() else {
+            return Task::none();
+        };
+        if let Some(size) = self.editor_size.take() {
+            self.size = size;
+        }
+        match area.map(|r| picker.cut(r)) {
+            Some(Ok(doc)) => {
+                self.install(doc, "Screenshot.png".into());
+                self.dirty = true;
+            }
+            Some(Err(e)) => self.notice = Some(e),
+            // Nothing was open before the shot, so there is nothing to go back to.
+            None if self.shot_first => {
+                return self.window.map_or_else(iced::exit, window::close);
+            }
+            None => (),
+        }
+        self.shot_first = false;
+        let selection = self.window.take();
+        let editor = self.replace_window();
+        Task::batch([editor, selection.map_or_else(Task::none, window::close)])
     }
     fn install(&mut self, doc: Document, name: String) {
         self.services.clear_results();
@@ -387,7 +450,16 @@ impl Editor {
             CaptureMode::Portal => c.portal,
             CaptureMode::Region => c.region,
             CaptureMode::Screen => c.screen,
+            // The compositor's own tools select on the live desktop, so they win where they exist.
+            CaptureMode::Area => c.portal && !c.region,
+            CaptureMode::Desktop => c.portal && !c.screen,
         })
+    }
+    /// The direct way to select an area on this desktop.
+    fn area_mode(&self) -> Option<CaptureMode> {
+        [CaptureMode::Region, CaptureMode::Area]
+            .into_iter()
+            .find(|m| self.available(*m))
     }
     fn editable(&self) -> bool {
         self.doc.is_some()
@@ -532,12 +604,24 @@ impl Editor {
             }
         }
     }
-    fn capture_task(mode: CaptureMode) -> Task<Message> {
+    fn capture_task(&mut self, mode: CaptureMode, window_closed: bool) -> Task<Message> {
+        self.capturing = Some(mode);
+        self.busy = Some(Busy::Capturing);
+        // The desktop fades a closed window out. Wait for it, or it ends up in the picture.
+        let fade = window_closed && matches!(mode, CaptureMode::Area | CaptureMode::Desktop);
         Task::perform(
             async move {
+                if fade {
+                    tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+                }
                 let data = platform::capture(mode).await.map_err(|e| {
                     CaptureErrorText(match e {
-                        CaptureError::Cancelled => "Capture cancelled".to_owned(),
+                        CaptureError::Cancelled => CANCELLED.to_owned(),
+                        CaptureError::Denied
+                            if matches!(mode, CaptureMode::Area | CaptureMode::Desktop) =>
+                        {
+                            DENIED.to_owned()
+                        }
                         _ => e.to_string(),
                     })
                 })?;
@@ -572,7 +656,11 @@ impl Editor {
         match msg {
             Message::Service(event) => return services::update(self, event),
             Message::NativeEvent(id, event, status) => {
-                if self.window == Some(id) {
+                if self.window == Some(id) && self.picker.is_some() {
+                    if let Some(message) = picker_event(event, id) {
+                        return self.update(message);
+                    }
+                } else if self.window == Some(id) {
                     let translated = if self.dragging_dock {
                         routed_event(event, status, id)
                     } else {
@@ -649,7 +737,51 @@ impl Editor {
                     services::probe(),
                 ]);
             }
-            Message::Probed(c) => self.capabilities = Some(c),
+            Message::Probed(c) => {
+                self.capabilities = Some(c);
+                if self.shot_first && self.window.is_none() && self.busy.is_none() {
+                    if let Some(mode) = self.area_mode() {
+                        return self.capture_task(mode, false);
+                    }
+                    self.shot_first = false;
+                    self.notice = Some("This desktop does not offer screenshots to apps".into());
+                    return self.replace_window();
+                }
+            }
+            Message::Asked(res) => {
+                let mode = self.asking.take();
+                self.busy = None;
+                self.notice = None;
+                match (res, mode, self.window) {
+                    (Ok(()), Some(mode), Some(id)) => {
+                        self.waiting_close = Some(mode);
+                        self.busy = Some(Busy::Capturing);
+                        return window::close(id);
+                    }
+                    (Err(e), ..) => {
+                        self.shot_first = false;
+                        self.notice = Some(e);
+                    }
+                    _ => (),
+                }
+            }
+            Message::PickerDrag(on) => {
+                if let Some(p) = self.picker.as_mut() {
+                    p.dragging = on;
+                }
+            }
+            Message::Picked(r) => return self.close_picker(Some(r)),
+            Message::PickerAll => {
+                if let Some((width, height)) = self.picker.as_ref().map(|p| p.doc.original_size()) {
+                    return self.close_picker(Some(PixelRect {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                    }));
+                }
+            }
+            Message::PickerCancel => return self.close_picker(None),
             // On Wayland every new window reports no theme, and a screenshot opens
             // a new window, so keep the last theme the desktop did name.
             Message::SystemTheme(iced::theme::Mode::Light) => {
@@ -668,7 +800,26 @@ impl Editor {
             Message::Opened(id, size) if self.window == Some(id) => {
                 self.size = size;
                 self.bump();
-                return window::scale_factor(id).map(move |scale| Message::ScaleFactor(id, scale));
+                let scale =
+                    window::scale_factor(id).map(move |scale| Message::ScaleFactor(id, scale));
+                if self.asking.is_none() {
+                    return scale;
+                }
+                let ask = Task::perform(
+                    async {
+                        // The new window needs a moment to get the focus.
+                        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                        platform::capture(CaptureMode::Desktop)
+                            .await
+                            .map(|_| ())
+                            .map_err(|e| match e {
+                                CaptureError::Denied | CaptureError::Cancelled => DENIED.to_owned(),
+                                e => e.to_string(),
+                            })
+                    },
+                    Message::Asked,
+                );
+                return Task::batch([scale, ask]);
             }
             Message::ScaleFactor(id, scale)
                 if self.window == Some(id) && scale.is_finite() && scale > 0. =>
@@ -696,7 +847,7 @@ impl Editor {
             Message::Closed(id) if self.window == Some(id) => {
                 self.window = None;
                 if let Some(mode) = self.waiting_close.take() {
-                    return Self::capture_task(mode);
+                    return self.capture_task(mode, true);
                 }
                 if services::has_pins(self) {
                     // A pin owns only its edited pixels, not the original document. Main closes
@@ -720,13 +871,26 @@ impl Editor {
             }
             Message::CaptureDone(res) => {
                 self.busy = None;
+                let mode = self.capturing.take();
                 match res {
+                    Ok(d) if mode == Some(CaptureMode::Area) => return self.open_picker(d),
                     Ok(d) => {
                         self.install(d, "Screenshot.png".into());
                         self.dirty = true;
                     }
+                    // GNOME asks for permission only on behalf of the window in front, and there is
+                    // none during a shot. Put the editor in front once and let the desktop ask.
+                    Err(e) if e.0 == DENIED && mode.is_some() => {
+                        self.asking = mode;
+                        self.busy = Some(Busy::Capturing);
+                        self.notice =
+                            Some("Allow screenshots, and you can select an area right away".into());
+                        return self.replace_window();
+                    }
+                    Err(e) if self.shot_first && e.0 == CANCELLED => return iced::exit(),
                     Err(e) => self.notice = Some(e.0),
-                };
+                }
+                self.shot_first = false;
                 return self.replace_window();
             }
             Message::Select(tool) if self.editable() => {
@@ -1074,30 +1238,39 @@ impl Editor {
         let mut list = Column::new().spacing(4);
         let labels = [
             (
-                CaptureMode::Portal,
-                "Desktop picker",
-                "Your desktop chooses the available modes",
-            ),
-            (
                 CaptureMode::Region,
                 "Select area",
-                "Choose a region with grim and slurp",
+                "Drag over the part you want",
+            ),
+            (
+                CaptureMode::Area,
+                "Select area",
+                "Drag over the part you want",
             ),
             (
                 CaptureMode::Screen,
-                "All displays",
-                "Capture the entire desktop with grim",
+                "Whole desktop",
+                "Every display in one picture",
+            ),
+            (
+                CaptureMode::Desktop,
+                "Whole desktop",
+                "Every display in one picture",
+            ),
+            (
+                CaptureMode::Portal,
+                "Desktop picker",
+                "The chooser of your own desktop",
             ),
         ];
-        for (m, name, desc) in labels {
-            let enabled = self.available(m);
-            let hint = if self.capabilities.is_none() {
-                "Checking…"
-            } else if !enabled {
-                "Unavailable in this session"
-            } else {
-                desc
-            };
+        if self.capabilities.is_none() {
+            list = list.push(container(text("Checking…").size(13).style(muted)).padding([5, 8]));
+        }
+        // Only what works here: a row that can never be pressed explains nothing.
+        for (m, name, hint) in labels {
+            if !self.available(m) {
+                continue;
+            }
             let line: Element<'_, Message> = if small {
                 column![
                     text(name).font(SEMIBOLD).size(14),
@@ -1116,7 +1289,7 @@ impl Editor {
             let b = button(line)
                 .width(Length::Fill)
                 .padding([5, 8])
-                .on_press_maybe(enabled.then_some(Message::Capture(m)))
+                .on_press(Message::Capture(m))
                 .style(|t, s| {
                     let p = tokens(t);
                     button::Style {
@@ -1128,11 +1301,7 @@ impl Editor {
                             }
                             .into(),
                         ),
-                        text_color: if s == button::Status::Disabled {
-                            p.faint
-                        } else {
-                            p.text
-                        },
+                        text_color: p.text,
                         border: Border::default().rounded(6),
                         ..Default::default()
                     }
@@ -1145,7 +1314,9 @@ impl Editor {
         {
             list = list.push(
                 row![
-                    text("Open a PNG to edit it here.").style(muted).size(12),
+                    text("Screenshots are unavailable here. Open a PNG instead.")
+                        .style(muted)
+                        .size(12),
                     Space::new().width(Length::Fill),
                     button(text("Check again").size(12))
                         .on_press(Message::Refresh)
@@ -1280,10 +1451,32 @@ fn routed_event(event: Event, status: iced::event::Status, id: window::Id) -> Op
         e => core_event(e, status, id),
     }
 }
+/// While an area is being chosen, the editor's own shortcuts must not reach the old picture.
+fn picker_event(event: Event, id: window::Id) -> Option<Message> {
+    use keyboard::{Key, key::Named};
+    match event {
+        Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) => match key.as_ref() {
+            Key::Named(Named::Escape) => Some(Message::PickerCancel),
+            Key::Named(Named::Enter) => Some(Message::PickerAll),
+            _ => None,
+        },
+        Event::Window(window::Event::CloseRequested) => Some(Message::PickerCancel),
+        Event::Window(window::Event::Closed) => Some(Message::Closed(id)),
+        _ => None,
+    }
+}
 fn native_events(event: Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
     // Retain original event filter: don't wake the editor for ordinary cursor motion or
     // unrelated OS events. Route only actual commands by native window identity.
-    core_event(event.clone(), status, id).map(|_| Message::NativeEvent(id, event, status))
+    let enter = matches!(
+        &event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            ..
+        })
+    );
+    let wanted = enter || core_event(event.clone(), status, id).is_some();
+    wanted.then(|| Message::NativeEvent(id, event, status))
 }
 fn native_drag_events(
     event: Event,
@@ -1304,10 +1497,13 @@ fn events(state: &Editor) -> Subscription<Message> {
     ])
 }
 fn native_view(s: &Editor, id: window::Id) -> Element<'_, Message> {
-    services::pin_view(s, id).unwrap_or_else(|| s.view())
+    services::pin_view(s, id).unwrap_or_else(|| match &s.picker {
+        Some(p) if s.window == Some(id) => picker::view(p),
+        _ => s.view(),
+    })
 }
 
-pub fn run(open: Option<PathBuf>) -> iced::Result {
+pub fn run(open: Option<PathBuf>, area: bool) -> iced::Result {
     let theme_override = std::env::var("PENTAD_CAPTURE_THEME").ok().and_then(|v| {
         match v.to_ascii_lowercase().as_str() {
             "light" => Some(Theme::Light),
@@ -1318,7 +1514,12 @@ pub fn run(open: Option<PathBuf>) -> iced::Result {
     iced::daemon(
         move || {
             let mut state = Editor::new();
-            let win = state.replace_window();
+            state.shot_first = area;
+            let win = if area {
+                Task::none()
+            } else {
+                state.replace_window()
+            };
             let load = open
                 .clone()
                 .map_or_else(Task::none, |p| state.start(Request::Path(p)));
@@ -1451,6 +1652,78 @@ mod tests {
         let _ = e.update(Message::LoadDone(Err("bad image".into())));
         assert_eq!(e.doc.as_ref().unwrap().crop_bounds().width, 2);
         assert!(e.dirty);
+    }
+    fn portal_only() -> Editor {
+        let mut e = Editor::new();
+        e.window = Some(window::Id::unique());
+        e.capabilities = Some(Capabilities {
+            portal: true,
+            region: false,
+            screen: false,
+        });
+        e
+    }
+    fn desktop_picture() -> Document {
+        Document::from_rgba(40, 20, vec![9; 40 * 20 * 4]).unwrap()
+    }
+    #[test]
+    fn area_is_chosen_on_the_picture_and_only_that_part_reaches_the_editor() {
+        let mut e = portal_only();
+        assert_eq!(e.area_mode(), Some(CaptureMode::Area));
+        let size = e.size;
+        let _ = e.capture_task(CaptureMode::Area, true);
+        let _ = e.update(Message::CaptureDone(Ok(desktop_picture())));
+        assert!(e.picker.is_some() && e.doc.is_none());
+        let selection = e.window;
+        let _ = e.update(Message::Opened(selection.unwrap(), Size::new(1920., 1080.)));
+        let _ = e.update(Message::Picked(PixelRect {
+            x: 4,
+            y: 2,
+            width: 10,
+            height: 6,
+        }));
+        assert!(e.picker.is_none() && e.dirty);
+        assert_eq!(e.doc.as_ref().unwrap().original_size(), (10, 6));
+        assert_eq!(e.size, size);
+        assert!(e.window.is_some() && e.window != selection);
+    }
+    #[test]
+    fn leaving_the_selection_keeps_the_picture_that_was_open() {
+        let mut e = fixture();
+        e.capabilities = portal_only().capabilities;
+        let _ = e.capture_task(CaptureMode::Area, true);
+        let _ = e.update(Message::CaptureDone(Ok(desktop_picture())));
+        let _ = e.update(Message::PickerCancel);
+        assert!(e.picker.is_none());
+        assert_eq!(e.doc.as_ref().unwrap().original_size(), (4, 4));
+    }
+    #[test]
+    fn a_refusal_lets_the_desktop_ask_once_from_an_open_window() {
+        let mut e = portal_only();
+        e.window = None;
+        e.shot_first = true;
+        let _ = e.capture_task(CaptureMode::Area, false);
+        let _ = e.update(Message::CaptureDone(Err(CaptureErrorText(DENIED.into()))));
+        assert_eq!(e.asking, Some(CaptureMode::Area));
+        assert!(e.window.is_some());
+        let mut allowed = portal_only();
+        allowed.asking = e.asking;
+        let _ = allowed.update(Message::Asked(Ok(())));
+        assert_eq!(allowed.waiting_close, Some(CaptureMode::Area));
+        let _ = e.update(Message::Asked(Err(DENIED.into())));
+        assert!(e.asking.is_none() && e.waiting_close.is_none() && e.busy.is_none());
+        assert_eq!(e.notice.as_deref(), Some(DENIED));
+    }
+    #[test]
+    fn own_tools_of_the_compositor_win_over_the_still_picture() {
+        let mut e = portal_only();
+        e.capabilities = Some(Capabilities {
+            portal: true,
+            region: true,
+            screen: true,
+        });
+        assert_eq!(e.area_mode(), Some(CaptureMode::Region));
+        assert!(!e.available(CaptureMode::Area) && !e.available(CaptureMode::Desktop));
     }
     #[test]
     fn acquisition_is_explicit_and_unavailable_mode_never_launches() {

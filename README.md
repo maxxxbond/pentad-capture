@@ -39,6 +39,8 @@ If Capture earns a place on your desktop, a ⭐ helps other people find it.
 
 **Change your mind.** Each mark is a layer. Move it, restyle it, hide it, lock it or delete it, and undo when it was better before.
 
+**One key to start.** Bind your screenshot key to `pentad-capture-iced --area` and selection starts at once. [How to set the key](docs/CAPTURE.md#set-the-key).
+
 **A key for each tool.** A for an arrow, R for a rectangle, X for redaction. Point at an icon to see its key.
 
 **Read codes and text.** QR codes and text are read on your computer by [Pentad Tools](https://github.com/maxxxbond/pentad-tools), with ZBar and Tesseract, when they are installed. Links are never opened for you.
@@ -51,14 +53,14 @@ The pictures above are drawn by the real editor. The app in the sample screensho
 
 Pentad Capture is written in Rust with iced: package and command `pentad-capture-iced`.
 
-The first version, built with Python and Qt, stays in this repository as `pentad-capture`. It is the reference the Rust editor is checked against, and it still has a few things the Rust editor does not have yet: a countdown before the shot and [commands for screenshot keys](docs/CAPTURE.md). Both can be installed side by side.
+The first version, built with Python and Qt, stays in this repository as `pentad-capture`. It is the reference the Rust editor is checked against, and it still has a few things the Rust editor does not have yet: a countdown before the shot and [a command for each kind of capture](docs/CAPTURE.md#commands-of-the-qt-version). Both can be installed side by side.
 
 ## Status
 
 An early alpha. Editing a PNG works without any desktop support. Taking the screenshot depends on your desktop:
 
-- **GNOME and Plasma** use the desktop's own screenshot chooser, through its portal.
-- **Hyprland, Sway and other wlroots desktops** use the portal, or `grim` and `slurp` when they are installed.
+- **GNOME and Plasma:** the screen stands still, you drag over the part you want, and the editor opens with it. The desktop asks for your permission the first time.
+- **Hyprland, Sway and other wlroots desktops:** the same, selected on the live screen with `grim` and `slurp` when they are installed.
 
 Not every desktop has been tried on a real computer yet. The [verification table](docs/VALIDATION.md) says which ones were. When a capture is canceled or refused, Capture stops there and never takes another one behind your back. [Capture modes and shortcuts](docs/CAPTURE.md) has the details.
 

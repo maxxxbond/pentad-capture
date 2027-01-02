@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::DirBuilderExt,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
     },
 };
 
@@ -111,6 +111,27 @@ fn snapshot_only_reads_bounded_regular_png_never_removes_original() {
     );
 }
 
+#[test]
+fn only_the_fresh_unasked_picture_is_taken_away() {
+    let tmp = Tmp::new();
+    let now = std::time::SystemTime::now();
+    let (old, new, link) = (tmp.file("old.png"), tmp.file("new.png"), tmp.file("link.png"));
+    for path in [&old, &new] {
+        fs::write(path, png()).unwrap();
+    }
+    fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(now - Duration::from_secs(60))
+        .unwrap();
+    std::os::unix::fs::symlink(&new, &link).unwrap();
+    discard_portal_png(&old, now);
+    discard_portal_png(&link, now);
+    assert!(old.exists() && new.exists() && link.exists());
+    discard_portal_png(&new, now);
+    assert!(!new.exists());
+}
 #[test]
 fn modes_require_protocols_tools_and_a_real_output() {
     let path = Some(PathBuf::from("/nonexistent"));
@@ -234,6 +255,7 @@ impl Drop for SessionChild {
 struct Control {
     mode: AtomicU32,
     count: AtomicU32,
+    still: AtomicBool,
     closed: AtomicU32,
     version: AtomicU32,
 }
@@ -265,7 +287,10 @@ impl Mock {
         #[zbus(connection)] conn: &Connection,
     ) -> Result<OwnedObjectPath, FixtureError> {
         assert!(parent.is_empty());
-        assert!(bool::try_from(&options["interactive"]).unwrap());
+        assert_eq!(
+            bool::try_from(&options["interactive"]).unwrap(),
+            !self.0.still.load(SeqCst)
+        );
         let token = <&str>::try_from(&options["handle_token"]).unwrap();
         self.0.count.fetch_add(1, SeqCst);
         let sender = header.sender().unwrap();
@@ -389,8 +414,12 @@ async fn portal_in_memory_dbus_early_response_cancel_deny_timeout_version_and_wr
 }
 async fn exercise_portal(client: Connection, state: &Control, path: &Path, bytes: &[u8]) {
     let short = Duration::from_millis(1100);
-    let p = portal_path(client.clone(), short).await.unwrap();
+    let p = portal_path(client.clone(), true, short).await.unwrap();
     assert_eq!(read_portal_png(&p).unwrap(), bytes);
+    state.still.store(true, SeqCst);
+    let p = portal_path(client.clone(), false, short).await.unwrap();
+    assert_eq!(read_portal_png(&p).unwrap(), bytes);
+    state.still.store(false, SeqCst);
     for (mode, err) in [
         (1, CaptureError::Cancelled),
         (2, CaptureError::Denied),
@@ -400,14 +429,14 @@ async fn exercise_portal(client: Connection, state: &Control, path: &Path, bytes
         (6, CaptureError::Denied),
     ] {
         state.mode.store(mode, SeqCst);
-        assert_eq!(portal_path(client.clone(), short).await, Err(err));
+        assert_eq!(portal_path(client.clone(), true, short).await, Err(err));
     }
     assert!(state.closed.load(SeqCst) >= 1, "timeout must request Close");
     state.version.store(1, SeqCst);
-    assert_eq!(portal_path(client.clone(), short).await, Err(NO_PORTAL));
+    assert_eq!(portal_path(client.clone(), true, short).await, Err(NO_PORTAL));
     assert_eq!(
         state.count.load(SeqCst),
-        7,
+        8,
         "v1, denial, timeout and cancellation must never retry"
     );
     assert_eq!(fs::read(path).unwrap(), bytes);

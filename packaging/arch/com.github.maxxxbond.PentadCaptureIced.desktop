@@ -8,4 +8,9 @@ Icon=com.github.maxxxbond.PentadCaptureIced
 Categories=Graphics;2DGraphics;RasterGraphics;
 MimeType=image/png;
 StartupNotify=false
+Actions=area;
 StartupWMClass=com.github.maxxxbond.PentadCaptureIced
+
+[Desktop Action area]
+Name=Select Area
+Exec=pentad-capture-iced --area
