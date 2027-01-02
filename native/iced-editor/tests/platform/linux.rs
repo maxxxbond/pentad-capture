@@ -186,7 +186,7 @@ async fn native_region_logical_geometry_is_forwarded_without_rescaling_or_fallba
     fs::write(tmp.file("image"), &bytes).unwrap();
     let slurp = tmp.script(
         "slurp",
-        r#"[ "$#" = 2 ] && [ "$1" = -f ] && [ "$2" = '%x,%y %wx%h' ] || exit 2
+        r#"[ "$1" = -f ] && [ "$2" = '%x,%y %wx%h' ] || exit 2
 printf '%s\n' '-1250,23 750x500'"#,
     );
     let grim = tmp.script("grim", r#"printf '%s\n' "$@" > args; cat image"#);

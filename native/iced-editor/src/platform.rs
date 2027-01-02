@@ -694,6 +694,21 @@ mod linux {
         }
         result
     }
+    /// The look of Capture's own area selection: the rest of the screen dims, a white hairline
+    /// goes round the part that is chosen, with its size beside it.
+    const SELECT: [&str; 11] = [
+        "-f",
+        "%x,%y %wx%h",
+        "-d",
+        "-b",
+        "00000069",
+        "-s",
+        "00000000",
+        "-c",
+        "ffffffff",
+        "-w",
+        "1",
+    ];
     async fn native_capture(mode: CaptureMode, native: &Native) -> Result<Vec<u8>, CaptureError> {
         let grim = native.grim.as_deref().ok_or(CaptureError::Unavailable(
             "Native screen capture is unavailable in this session",
@@ -703,13 +718,7 @@ mod linux {
                 let slurp = native.slurp.as_deref().ok_or(CaptureError::Unavailable(
                     "Native region selection is unavailable in this session",
                 ))?;
-                let raw = bounded_run(
-                    slurp,
-                    &[OsStr::new("-f"), OsStr::new("%x,%y %wx%h")],
-                    INTERACTIVE,
-                    true,
-                )
-                .await?;
+                let raw = bounded_run(slurp, &SELECT.map(OsStr::new), INTERACTIVE, true).await?;
                 Some(geometry(&raw)?)
             }
             CaptureMode::Screen => None,
