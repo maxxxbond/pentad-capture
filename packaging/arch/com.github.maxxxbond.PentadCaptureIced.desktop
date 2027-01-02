@@ -1,10 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Pentad Capture (Rust preview)
-Comment=Experimental local screenshot editor
+Name=Pentad Capture
+Comment=Take, mark up and share screenshots
 Exec=pentad-capture-iced %f
 Terminal=false
 Icon=com.github.maxxxbond.PentadCaptureIced
 Categories=Graphics;2DGraphics;RasterGraphics;
 MimeType=image/png;
 StartupNotify=true
+StartupWMClass=com.github.maxxxbond.PentadCaptureIced

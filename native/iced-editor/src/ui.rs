@@ -274,6 +274,21 @@ struct Editor {
     notice: Option<String>,
     clipboard: Arc<Mutex<ClipboardOwner>>,
 }
+/// Desktops find the launcher, icon and name of a window by this id, so it has
+/// to stay the name of the installed `.desktop` file.
+#[cfg(target_os = "linux")]
+pub(crate) const APPLICATION_ID: &str = "com.github.maxxxbond.PentadCaptureIced";
+
+pub(crate) fn window_identity() -> window::settings::PlatformSpecific {
+    #[cfg(target_os = "linux")]
+    return window::settings::PlatformSpecific {
+        application_id: APPLICATION_ID.into(),
+        ..Default::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    window::settings::PlatformSpecific::default()
+}
+
 impl Editor {
     fn new() -> Self {
         Self {
@@ -325,6 +340,7 @@ impl Editor {
                 .pos
                 .map_or(window::Position::Centered, window::Position::Specific),
             exit_on_close_request: false,
+            platform_specific: window_identity(),
             ..Default::default()
         };
         let (id, task) = window::open(settings);

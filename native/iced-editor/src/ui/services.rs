@@ -329,6 +329,7 @@ pub(super) fn update(e: &mut Editor, event: ServiceMessage) -> Task<Message> {
                         min_size: Some(Size::new(220., 120.)),
                         level: window::Level::AlwaysOnTop,
                         exit_on_close_request: false,
+                        platform_specific: super::window_identity(),
                         ..Default::default()
                     };
                     let (id, task) = window::open(settings);

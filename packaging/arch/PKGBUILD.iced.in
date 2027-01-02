@@ -1,9 +1,9 @@
 # Maintainer: Pentad contributors
-# Separate, opt-in native alpha. The existing Qt package is never replaced.
+# The main editor, still an alpha. The earlier Qt package is never replaced.
 pkgname=pentad-capture-iced
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='Experimental native Rust/iced screenshot editor (CPU renderer)'
+pkgdesc='Screenshot editor written in Rust with iced (CPU renderer)'
 arch=('x86_64')
 url='https://github.com/maxxxbond/pentad-capture'
 license=('GPL-3.0-only')

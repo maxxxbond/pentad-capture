@@ -3,12 +3,12 @@
   <id>com.github.maxxxbond.PentadCaptureIced</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
-  <name>Pentad Capture (Rust preview)</name>
-  <summary>Experimental native local screenshot editor</summary>
+  <name>Pentad Capture</name>
+  <summary>Take, mark up and share screenshots</summary>
   <developer id="com.github.maxxxbond"><name>Pentad contributors</name></developer>
   <description>
-    <p>A separate experimental screenshot editor built with Rust and iced. Open and annotate a local PNG without the Pentad Shell. Desktop capture and clipboard support depend on your compositor, permissions and installed portal backend.</p>
-    <p>This alpha installs alongside the existing Qt editor and does not replace it.</p>
+    <p>A screenshot editor built with Rust and iced. Take a screenshot or open a local PNG, and annotate it, without the Pentad Shell. Desktop capture and clipboard support depend on your compositor, permissions and installed portal backend.</p>
+    <p>This is an alpha. It can be installed next to the earlier Qt editor.</p>
   </description>
   <launchable type="desktop-id">com.github.maxxxbond.PentadCaptureIced.desktop</launchable>
   <url type="homepage">https://github.com/maxxxbond/pentad-capture</url>
