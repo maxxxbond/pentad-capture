@@ -6,14 +6,14 @@ While you select: **Enter** takes the whole screen, **Esc** or a right click lea
 
 ## Set the key
 
-The command is the same on every desktop:
+The command is the same everywhere. On KDE Plasma use the app's own action instead, as described below.
 
 ```sh
 pentad-capture-iced --area
 ```
 
 - **GNOME, Ubuntu:** Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts. Add the command and press the key you want. To use Print, first give GNOME's own "Take a screenshot interactively" another key in the Screenshots group.
-- **KDE Plasma:** System Settings → Keyboard → Shortcuts → Add New → Command.
+- **KDE Plasma:** System Settings → Keyboard → Shortcuts → Add New → Application → Pentad Capture, then give **Select Area** the key. Do not add it as a Command: Plasma 6.6 then asks for permission and paints the pointer into the picture. To use Print, first take it off Spectacle.
 - **Hyprland:** bind the command to Print in your Hyprland configuration.
 - **Sway:** `bindsym Print exec pentad-capture-iced --area`
 
@@ -21,7 +21,7 @@ pentad-capture-iced --area
 
 - **Hyprland, Sway and other wlroots desktops:** with `grim` and `slurp` installed you select on the live screen.
 - **GNOME and Plasma:** these desktops do not let an app draw over the live screen. The desktop takes one picture, you select on it, and only your part goes to the editor. The picture of the whole desktop is removed as soon as it has been read.
-- **On Plasma** the package's menu entry asks KWin for its own screenshot service, the one Spectacle uses. Then there is no permission question and the pointer stays out of the picture. Started without that entry, for example from a build folder, Capture asks the portal instead, and Plasma's portal always paints the pointer in.
+- **On Plasma** the package's menu entry asks KWin for its own screenshot service, the one Spectacle uses. Then there is no permission question and the pointer stays out of the picture. Started without that entry, for example from a build folder or, on Plasma 6.6, by a shortcut of the kind Command, Capture asks the portal instead, and Plasma's portal always paints the pointer in.
 - **The first time on GNOME** it asks whether Pentad Capture may take screenshots. If you deny it, allow it later in the privacy settings, or use **Desktop picker**, which needs no permission.
 - **Several displays** arrive from GNOME and Plasma as one picture, so they are shown together, smaller, while you select.
 
