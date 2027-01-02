@@ -178,6 +178,9 @@ struct Preview {
 /// pointer event. Interpolate premultiplied samples (so invisible RGB cannot tint
 /// transparent edges), and convert back to the straight-alpha texture Iced expects.
 fn filtered_preview(doc: &Document, width: u32, height: u32) -> iced::widget::image::Handle {
+    iced::widget::image::Handle::from_rgba(width, height, resample(doc, width, height))
+}
+pub(super) fn resample(doc: &Document, width: u32, height: u32) -> Vec<u8> {
     let (sw, sh) = doc.original_size();
     let src = doc.original_rgba();
     let weights = |i: u32, dst: u32, source: u32| {
@@ -234,7 +237,7 @@ fn filtered_preview(doc: &Document, width: u32, height: u32) -> iced::widget::im
             }
         }
     }
-    iced::widget::image::Handle::from_rgba(width, height, rgba)
+    rgba
 }
 
 impl PreviewCache {
