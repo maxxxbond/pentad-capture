@@ -52,11 +52,11 @@ symbols now use the actual Pentad Shell Material Symbols Rounded FILL1 source
 artwork (31 assets verified byte-for-byte, [provenance](../native/iced-editor/assets/shell/SOURCES.json)),
 18-point glyphs and 28-point targets, with subtle state-aware sage ink and the
 Shell's delay for passive hints. The three application-specific progress/dash/cap
-symbols retain their local artwork. Visible letter captions share a canonical
+symbols retain their local artwork. The hints share a canonical
 shortcut mapper with actual keyboard dispatch, including all 13 tools (V/C/B/H/L/A/R/O/T/N/X/P/F),
 K for Layers and M for More. The Shell defaults R=Rectangle and X=Redact are preserved;
 Ctrl+O/Z/Shift+Z/C/S remain action shortcuts. Compact More shows the actual bindings
-next to the tool names; no caption is fabricated for an unbound action.
+next to the tool names; the rail itself carries icons only, and no key is shown for an unbound action.
 The 320–1080-point layouts, enabled/disabled states and both palettes are tested.
 The contrast test applies the Shell's APCA design-token thresholds to the actual
 button backgrounds and inks. Each asymmetric glyph has individual optical offsets;
