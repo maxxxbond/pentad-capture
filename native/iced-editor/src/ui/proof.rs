@@ -2884,3 +2884,96 @@ fn probe_wgpu_adapter() {
     .expect("requested wgpu adapter unavailable");
     println!("selected_adapter {:?}", adapter.get_info());
 }
+
+/// Dragging an area over a full-screen picture must stay cheap in the software renderer, which
+/// is the one that ships, and the partial repaint must match a fresh frame pixel for pixel.
+#[cfg(not(feature = "gpu"))]
+#[test]
+fn area_selection_repaints_only_its_edges() {
+    use iced_test::renderer::graphics::{Viewport, damage};
+    for (scale, picture) in [(1f32, (1920, 1080)), (1.5, (1920, 1080)), (1., (2560, 720))] {
+        let (w, h) = picture;
+        let px = (0..w * h)
+            .flat_map(|i: u32| [(i % w / 8) as u8, (i / w / 5) as u8, (i % 251) as u8, 255])
+            .collect();
+        let mut e = Editor::new();
+        let _ = e.open_picker(Document::from_rgba(w, h, px).unwrap());
+        e.size = Size::new(1920. / scale, 1080. / scale);
+        e.preview_scale = scale;
+        e.fit_picker();
+        e.picker.as_mut().unwrap().dragging = true;
+        let theme = Theme::Dark;
+        let bg = theme.base().background_color;
+        let mut view = Screen::new(&e);
+        view.point(Point::new(60., 290. / scale));
+        view.press();
+        let physical = Size::new(1920, 1080);
+        let vp = Viewport::with_physical_size(physical, scale);
+        let bounds = Rectangle::with_size(vp.logical_size());
+        let mut kept = tiny_skia::Pixmap::new(1920, 1080).unwrap();
+        let mut mask = tiny_skia::Mask::new(1920, 1080).unwrap();
+        let mut before: Vec<iced_tiny_skia::Layer> = Vec::new();
+        let (mut area, mut regions, mut times) = (0f32, 0, Vec::new());
+        for i in 0..24 {
+            // A quick hand: about 2000 pixels a second at 60 frames, out and back.
+            let k = (12 - (i as i32 - 12).abs()) as f32 / 48. + 0.5;
+            view.point(Point::new(
+                (200. + 1600. * k) / scale,
+                (400. + 420. * k) / scale,
+            ));
+            view.send(Event::Window(window::Event::RedrawRequested(
+                iced::time::Instant::now(),
+            )));
+            let text_color = theme.base().text_color;
+            view.tree.draw(
+                &mut view.renderer,
+                &theme,
+                &Style { text_color },
+                view.cursor,
+            );
+            let now = view.renderer.layers().to_vec();
+            let dirty = if i == 0 {
+                vec![bounds]
+            } else {
+                let list = damage::diff(
+                    &before,
+                    &now,
+                    |l| vec![l.bounds],
+                    iced_tiny_skia::Layer::damage,
+                );
+                damage::group(list, bounds)
+            };
+            let t = Instant::now();
+            view.renderer
+                .draw(&mut kept.as_mut(), &mut mask, &vp, &dirty, bg);
+            if i > 0 {
+                times.push(t.elapsed().as_secs_f64() * 1000.);
+                area = area.max(dirty.iter().map(|r| r.area()).sum::<f32>() / bounds.area());
+                regions = regions.max(dirty.len());
+            }
+            before = now;
+            if i % 6 == 5 {
+                let mut fresh = tiny_skia::Pixmap::new(1920, 1080).unwrap();
+                let mut mask = tiny_skia::Mask::new(1920, 1080).unwrap();
+                view.renderer
+                    .draw(&mut fresh.as_mut(), &mut mask, &vp, &[bounds], bg);
+                // A masked fill may round one step away from an unmasked one.
+                let off = (fresh.data().iter().zip(kept.data()))
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max();
+                assert!(
+                    off <= Some(1),
+                    "partial frame is off by {off:?} at {scale}x, step {i}"
+                );
+            }
+        }
+        assert!(area < 0.2, "too much of the screen is repainted: {area}");
+        times.sort_by(f64::total_cmp);
+        println!(
+            "area selection {picture:?} at {scale}x: median {:.1} ms, worst {:.1} ms, {regions} regions, {:.0}% of the screen",
+            times[times.len() / 2],
+            times[times.len() - 1],
+            area * 100.
+        );
+    }
+}

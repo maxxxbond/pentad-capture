@@ -390,6 +390,11 @@ impl Editor {
         self.preview_scale = 0.;
         task.map(|_| Message::None)
     }
+    fn fit_picker(&mut self) {
+        if let Some(p) = self.picker.as_mut() {
+            p.fit(self.size, self.preview_scale);
+        }
+    }
     /// Leave the area selection, with the chosen pixels or with nothing.
     fn close_picker(&mut self, area: Option<PixelRect>) -> Task<Message> {
         let Some(picker) = self.picker.take() else {
@@ -658,7 +663,9 @@ impl Editor {
             Message::NativeEvent(id, event, status) => {
                 if self.window == Some(id) && self.picker.is_some() {
                     if let Some(message) = picker_event(event, id) {
-                        return self.update(message);
+                        let task = self.update(message);
+                        self.fit_picker();
+                        return task;
                     }
                 } else if self.window == Some(id) {
                     let translated = if self.dragging_dock {
@@ -828,6 +835,7 @@ impl Editor {
                     self.preview_scale = scale;
                     self.bump();
                 }
+                self.fit_picker();
             }
             Message::Moved(p) => self.pos = Some(p),
             Message::GrabDock if self.editable() => {
@@ -1376,7 +1384,10 @@ impl Editor {
             .into()
     }
     fn view(&self) -> Element<'_, Message> {
-        shell::view(self)
+        match &self.picker {
+            Some(p) => picker::view(p),
+            None => shell::view(self),
+        }
     }
     fn title(&self) -> String {
         if self.name.is_empty() {
@@ -1461,6 +1472,9 @@ fn picker_event(event: Event, id: window::Id) -> Option<Message> {
             _ => None,
         },
         Event::Window(window::Event::CloseRequested) => Some(Message::PickerCancel),
+        Event::Window(window::Event::Opened { size, .. }) => Some(Message::Opened(id, size)),
+        Event::Window(window::Event::Resized(size)) => Some(Message::Resize(size)),
+        Event::Window(window::Event::Rescaled(scale)) => Some(Message::ScaleFactor(id, scale)),
         Event::Window(window::Event::Closed) => Some(Message::Closed(id)),
         _ => None,
     }
@@ -1497,10 +1511,7 @@ fn events(state: &Editor) -> Subscription<Message> {
     ])
 }
 fn native_view(s: &Editor, id: window::Id) -> Element<'_, Message> {
-    services::pin_view(s, id).unwrap_or_else(|| match &s.picker {
-        Some(p) if s.window == Some(id) => picker::view(p),
-        _ => s.view(),
-    })
+    services::pin_view(s, id).unwrap_or_else(|| s.view())
 }
 
 pub fn run(open: Option<PathBuf>, area: bool) -> iced::Result {
