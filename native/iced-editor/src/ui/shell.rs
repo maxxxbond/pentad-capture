@@ -58,7 +58,6 @@ struct Layout {
     hint: tooltip::Position,
     scale: f32,
     full: bool,
-    key_band: f32,
 }
 impl Layout {
     fn new(size: Size, active: iced::Rectangle, dock: Option<Dock>, scale: f32) -> Self {
@@ -70,9 +69,9 @@ impl Layout {
         };
         // Preserve the artwork: try the exterior bottom, then top. Layout density
         // depends on the selected rail's own axis, not the other screen dimension.
-        let edge = if room(Edge::Bottom) >= 76. {
+        let edge = if room(Edge::Bottom) >= 62. {
             Edge::Bottom
-        } else if room(Edge::Top) >= 76. {
+        } else if room(Edge::Top) >= 62. {
             Edge::Top
         } else {
             Edge::Bottom
@@ -95,8 +94,7 @@ impl Layout {
         let (actions, dividers) = if full { (22., 4.) } else { (10., 3.) };
         let length =
             2. * pad + actions * cell + grip + dividers * divide + (actions + dividers) * gap;
-        let key_band = 14.;
-        let thick = 2. * pad + cell + key_band;
+        let thick = 2. * pad + cell;
         let (w, h) = if hor {
             (length, thick)
         } else {
@@ -151,7 +149,6 @@ impl Layout {
             hint,
             scale,
             full,
-            key_band,
             horizontal: hor,
             cell,
             pad,
@@ -161,26 +158,6 @@ impl Layout {
         }
     }
 }
-// A separate caption band keeps the exact Shell icon disc round and the
-// 18-point artwork vertically aligned. The caption never enters the glyph slot.
-fn with_caption<'a>(
-    l: Layout,
-    art: Element<'a, Message>,
-    hint: Option<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let band = hint.unwrap_or_else(|| {
-        if l.horizontal {
-            Space::new().height(l.key_band).into()
-        } else {
-            Space::new().width(l.key_band).into()
-        }
-    });
-    if l.horizontal {
-        column![art, band].align_x(Alignment::Center).into()
-    } else {
-        row![art, band].align_y(Alignment::Center).into()
-    }
-}
 fn chip<'a>(
     i: Icon,
     label: &'static str,
@@ -188,7 +165,6 @@ fn chip<'a>(
     msg: Option<Message>,
     l: Layout,
 ) -> Element<'a, Message> {
-    let enabled = msg.is_some();
     let art = if matches!(role, Role::Working) {
         Icon::Pending
     } else {
@@ -210,34 +186,10 @@ fn chip<'a>(
         .padding(0)
         .on_press_maybe(msg)
         .style(move |t, s| action_style(t, s, role, l.cell / 2.));
-    let caption = i.letter().map(|key| {
-        let (w, h) = if l.horizontal {
-            (l.cell, l.key_band)
-        } else {
-            (l.key_band, l.cell)
-        };
-        container(text(key).font(appearance::MEDIUM).size(11).style(move |t| {
-            let p = tokens(t);
-            iced::widget::text::Style {
-                color: Some(if !enabled {
-                    p.faint
-                } else if matches!(role, Role::Selected) {
-                    p.text
-                } else {
-                    p.muted
-                }),
-            }
-        }))
-        .center_x(w)
-        .center_y(h)
-        .id(i.shortcut_id())
-        .into()
-    });
-    let content = with_caption(l, b.into(), caption);
     let hint = i
         .shortcut_hint()
         .map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"));
-    tooltip(container(content).id(i.id()), text(hint).size(12), l.hint)
+    tooltip(container(b).id(i.id()), text(hint).size(12), l.hint)
         .delay(HINT_DELAY)
         .gap(l.pad + 6.)
         .padding(7)
@@ -256,7 +208,7 @@ fn divider(l: Layout) -> Element<'static, Message> {
     } else {
         (l.cell, l.divide)
     };
-    with_caption(l, container(bg).center_x(w).center_y(h).into(), None)
+    container(bg).center_x(w).center_y(h).into()
 }
 fn grip(l: Layout, held: bool, enabled: bool) -> Element<'static, Message> {
     let dot = || {
@@ -293,7 +245,7 @@ fn grip(l: Layout, held: bool, enabled: bool) -> Element<'static, Message> {
         .center_x(w)
         .center_y(h)
         .id("capture-dock-grip");
-    let art: Element<'_, Message> = if enabled || held {
+    if enabled || held {
         mouse_area(area)
             .on_press(Message::GrabDock)
             .on_release(Message::ReleaseDock)
@@ -305,8 +257,7 @@ fn grip(l: Layout, held: bool, enabled: bool) -> Element<'static, Message> {
             .into()
     } else {
         area.into()
-    };
-    with_caption(l, art, None)
+    }
 }
 
 fn dock(e: &Editor, l: Layout) -> Element<'_, Message> {

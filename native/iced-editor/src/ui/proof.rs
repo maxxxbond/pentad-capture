@@ -463,8 +463,7 @@ fn write_if_requested(s: &window::Screenshot, name: &str) {
     out.finish().unwrap();
 }
 
-/// Measure visible symbol ink in the fixed SVG slot, not the full button (which
-/// now intentionally includes a shortcut caption). The slot is inside the styled
+/// Measure visible symbol ink in the fixed SVG slot, not the full button. The slot is inside the styled
 /// button. Intersect the slot with the known round button's interior: the last
 /// control at 320px sits at a curved dock end, and the exposed desktop pixels
 /// in its rectangular corners are not symbol ink. The slot centroid target
@@ -632,15 +631,6 @@ fn actual_rail_glyph_ink_is_optically_centered_across_themes_and_dpi() {
                         fully_inside(bounds, button),
                         "{name} shape slot outside button"
                     );
-                    if let Some((_, _, key)) = TOOL_KEYS.iter().find(|(id, _, _)| *id == name) {
-                        key_label(&mut view, &frame, name, key);
-                    } else if let Some(key) = match name {
-                        "layers" => Some("K"),
-                        "more" => Some("M"),
-                        _ => None,
-                    } {
-                        key_label(&mut view, &frame, name, key);
-                    }
                     let (x, y) = rendered_ink_center(&frame, bounds, button, &theme, role, true);
                     println!("{width}px {theme:?} {scale}× {name}: ({x:.3}, {y:.3})");
                     if x.abs() > 0.78 || y.abs() > 0.78 {
@@ -920,7 +910,7 @@ const TOOL_KEYS: &[(&str, Tool, &str)] = &[
 ];
 
 #[test]
-fn visible_tool_letters_and_panel_shortcuts_dispatch_through_real_keyboard_events() {
+fn tool_and_panel_shortcuts_dispatch_through_real_keyboard_events() {
     for (w, h) in [(1080., 740.), (320., 360.)] {
         let mut e = editor_with_sample(w, h);
         let original = e.doc.as_ref().unwrap().original_rgba();
@@ -1233,15 +1223,6 @@ fn grip_relocates_dock_to_all_four_edges_without_editing_image() {
         for &name in rail_actions(&mut v) {
             let hit = v.action(name);
             assert!(dock.contains(hit.center()));
-            if let Some((_, _, key)) = TOOL_KEYS.iter().find(|(id, _, _)| *id == name) {
-                key_label(&mut v, &frame, name, key);
-            } else if let Some(key) = match name {
-                "layers" => Some("K"),
-                "more" => Some("M"),
-                _ => None,
-            } {
-                key_label(&mut v, &frame, name, key);
-            }
         }
         if edge == "right" {
             write_if_requested(&frame, "capture-iced-right-dock");

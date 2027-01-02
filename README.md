@@ -36,7 +36,7 @@ If Capture earns a place on your desktop, a ⭐ helps other people find it.
 
 **Change your mind.** Each mark is a layer. Move it, restyle it, hide it, lock it or delete it, and undo when it was better before.
 
-**A key for each tool.** The letter is written under the icon: A for an arrow, R for a rectangle, X for redaction.
+**A key for each tool.** A for an arrow, R for a rectangle, X for redaction. Point at an icon to see its key.
 
 **Read codes and text.** QR codes and text are read on your computer by [Pentad Tools](https://github.com/maxxxbond/pentad-tools), with ZBar and Tesseract, when they are installed. Links are never opened for you.
 

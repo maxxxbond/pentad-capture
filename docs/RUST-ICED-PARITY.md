@@ -25,7 +25,7 @@ Reference: `quickshell/features/screenshot/ScreenshotToolbar.qml`,
   text/step values; selection changes reflect stored layer properties. Controls
   must not show options that do nothing. Text entry/modal state captures relevant
   keys; Escape cancels an uncommitted gesture rather than modifying the document.
-- **Dock:** original Pentad Shell symbols and visible, verified shortcut captions; stable targets,
+- **Dock:** original Pentad Shell symbols, with the verified shortcut in each hint; stable targets,
   disabled/selected/working status; move between edges, waterline between tool
   groups; compact overflow exposing actual actions without tiny hit areas.
 - **Advanced canvas:** zoom/pan, selection of existing unlocked visible layers,
